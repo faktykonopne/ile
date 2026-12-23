@@ -261,7 +261,7 @@
      same słowa wyniku, chwila ciszy. Trzy rzutki po kolei („trzy, sześć, dziewięć”) w rozmowach prawie się nie zdarzają, więc im wystarcza krótki
      oddech, nawet w środku cudzej gadaniny. Dwóm nie: obok mogła być trzecia, tylko przekręcona. Głosy wyraźnie cichsze od mówiącego to tło: ani nie przeszkadzają, ani nic nie dorzucają.
      Słowa mają postać { w, from, to, sure, loud }: sekundy, pewność 0–1 i głośność w dB. `levels`: głośność co 0,02 s od chwili `start`. */
-  const RULE = { PAUSE: 0.9, BREATH: 0.15, HOLD: 2.7, FAR: 8, DEEP: 12, GAP: 0.35, SURE: 0.6, SOFT: 0.9, KIN: 0.4 };
+  const RULE = { PAUSE: 0.9, BREATH: 0.15, HOLD: 2.7, FAR: 8, DEEP: 12, GAP: 0.35, SURE: 0.6, SOFT: 0.9, KIN: 0.4, EVEN: 0.9, FAINT: 0.3 };
   /* „Sto”, „kto”, „sześć” i „trzy” to prawie sam szelest, więc nawet powiedziane normalnie są cichsze od innych słów. O tyle dB. */
   const HUSHED = { sto: 9, kto: 9, sześć: 5, trzy: 5 }, voice = x => x.loud + (HUSHED[x.w] || 0);
   /* „Pudło” i „pudła”, „sto” i „stówa”: silnik dzieli pewność między podobne słowa, które znaczą to samo, więc wystarcza mniejsza. */
@@ -287,12 +287,20 @@
     return r && !r.alien && words.some(w => !is(w, 'soft') && !is(w, 'fill') && !is(w, 'fix')) && words.filter(w => is(w, 'fill')).length <= 3 ? r : null;
   }
   const listed = r => r.kind === 'score' && !!r.darts && r.darts.length > 1, big = r => r.kind === 'score' && r.pts > 20;
-  const own = x => isWord(x.w) && x.sure >= enough(x.w);
+  const own = x => isWord(x.w) && (x.guess || x.sure >= enough(x.w));
+  /* Przy muzyce silnik waha się między „pięć” a „więc” albo „sześć” a „cześć”. Które słowa warto przesłuchać jeszcze raz: niepewne, obok pewnej liczby. */
+  const doubts = heard => heard.filter((x, i) => (isWord(x.w) ? !own(x) && x.sure >= RULE.FAINT : x.sure < RULE.EVEN)
+    && [heard[i - 1], heard[i + 1]].some(q => q && q.sure >= RULE.SOFT && is(q.w, 'n') && Math.max(q.from - x.to, x.from - q.to) < RULE.HOLD));
+  /* `guess`: czym to słowo okazało się za drugim razem. Zgadywać wolno jedno, liczbę, w wyniku poza tym pewnym i powiedzianym osobno. */
+  function guessed(scene, x, guess, over) {
+    if (!WORD[guess] || !(WORD[guess].n > 0)) return null;
+    return overhear(Object.assign({}, scene, { heard: scene.heard.map(q => (q === x ? Object.assign({}, x, { w: guess, guess: true }) : q)) }), over);
+  }
 
   function overhear({ heard, past, levels, start, end }, over) {
     let found = null;
     for (let i = 0; i < heard.length; i++) {
-      if (!own(heard[i])) continue;
+      if (!own(heard[i]) || heard[i].w === 'nie') continue;
       const from = i;
       while (heard[i + 1] && own(heard[i + 1]) && heard[i + 1].from - heard[i].to < RULE.HOLD) i++;
       const words = heard.slice(from, i + 1);
@@ -310,10 +318,11 @@
       near.forEach((x, i) => {
         if (quiet(x, i)) return;
         const u = runs[runs.length - 1];
-        if (own(x) && u && u.own && x.from - u.to < RULE.HOLD) { u.words.push(x); u.to = x.to; } else runs.push({ own: own(x), words: [x], from: x.from, to: x.to });
+        if (own(x) && u && u.own && x.from - u.to < RULE.HOLD) { u.words.push(x); u.to = x.to; }
+        else runs.push({ own: own(x) && x.w !== 'nie', words: [x], from: x.from, to: x.to });       // „nie” na początku to cudza rozmowa albo zagłuszone „pięć”
       });
       const i = runs.findIndex(u => u.words.includes(seed)), run = runs[i], prev = runs[i - 1], next = runs[i + 1], r = alone(run.words.map(x => x.w), over);
-      if (!r) return null;
+      if (!r || run.words.some(x => x.guess) && !(run.words.every(x => x.guess || x.sure >= RULE.SOFT) && (listed(r) || big(r)))) return null;
       const need = listed(r) && r.darts.length === 3 && run.words.every(x => x.sure >= RULE.SOFT) ? RULE.BREATH : RULE.PAUSE;
       return (!prev || run.from - prev.to >= need) && (!next || next.from - run.to >= need && (listed(r) || big(r))) ? r : null;
     }
@@ -385,7 +394,7 @@
     };
   }
 
-  const api = { sum, newGame, who, left, winner, play, addDart, endTurn, undo, dropPlayer, ORDER, fields, likely, finish, chance, REACH, WORDS, NOT_NAME: [...NOT_NAME], understand, more, patience, alone, overhear, passed, voice, RULE, nameWords, namesFrom, makeWatcher };
+  const api = { sum, newGame, who, left, winner, play, addDart, endTurn, undo, dropPlayer, ORDER, fields, likely, finish, chance, REACH, WORDS, NOT_NAME: [...NOT_NAME], understand, more, patience, alone, overhear, doubts, guessed, passed, voice, RULE, nameWords, namesFrom, makeWatcher };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Logika = api;
 })(typeof self !== 'undefined' ? self : this);

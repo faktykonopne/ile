@@ -66,7 +66,7 @@ const ears = new Map();                                                         
 function earFor(how, rate) {
   const key = how + rate;
   if (!ears.has(key)) {
-    const words = how === 'imiona' ? [...L.nameWords(names), '[unk]', '[obce]'] : how === 'sam' ? [...L.WORDS, '[unk]', '[obce]'] : [...L.WORDS, '[unk]'];
+    const words = how === 'imiona' ? [...L.nameWords(names), '[unk]', '[obce]'] : how === 'sam' ? [...L.WORDS, '[unk]', '[obce]'] : [...L.WORDS, 'pięć', 'pięć', '[unk]'];      // powtórzone, bo na tarczy pada częściej niż podobne „nic”
     const rec = new M.Recognizer(model, rate, JSON.stringify(words));
     rec.SetWords(true);
     ears.set(key, { rec, fed: 0, at: 0, size: 0 });
@@ -83,8 +83,8 @@ function listen({ id, jak: how, koniec: over }) {
 }
 
 const PRE = 6, FAR_BACK = 12;                                                          // tyle kawałków sprzed pierwszego głosu też trafia do silnika, bo inaczej gubi początek słowa
-function feed(x) {
-  const e = job.ear, gain = 32768 * 10 ** (Math.min(30, Math.max(-6, -14 - voice)) / 20);    // z daleka jest cicho, a silnik lubi zwykłą głośność
+function feed(x, e = job.ear) {
+  const gain = 32768 * 10 ** (Math.min(30, Math.max(-6, -14 - voice)) / 20);    // z daleka jest cicho, a silnik lubi zwykłą głośność
   if (e.size < x.length) { if (e.at) M._free(e.at); e.at = M._malloc(x.length * 4); e.size = x.length; }
   const heap = M.HEAPF32, at = e.at / 4;
   /* Gdy w tle ktoś cicho gada, przerwy między słowami gracza są przyciszane, żeby silnik nie szukał w nich głosek. */
@@ -100,8 +100,8 @@ function feed(x) {
   e.fed += x.length / rateNow;
 }
 /* Silnik liczy sekundy od swojego początku, a my od początku słuchania. */
-const words = list => (list || []).map(q => {
-  const from = job.from + q.start - job.fed, to = job.from + q.end - job.fed, near = between(from, to);
+const words = (list, fed = job.fed) => (list || []).map(q => {
+  const from = job.from + q.start - fed, to = job.from + q.end - fed, near = between(from, to);
   return { w: q.word, from, to, sure: q.conf, loud: near.length ? part(near, 0.7) : -99 };
 });
 const known = list => list.filter(w => w[0] !== '[');
@@ -116,12 +116,26 @@ const FRESH = { awake: false, live: '', shown: '', quiet: 0, sign: '', near: -99
 const seconds = chunks => chunks.reduce((s, x) => s + x.length, 0) / rateNow;
 /* To, co już padło i nie było wynikiem, dla następnej wypowiedzi jest tylko cudzą rozmową. */
 const strangers = heard => heard.length && heard.slice(-6).map(x => Object.assign({}, x, { w: '[obce]', sure: 1 }));
+/* Gdy w wyniku niepewne jest jedno słowo, przesłuchuje wszystko jeszcze raz, znając tylko słowa gry, i sprawdza, co wtedy słychać w tym miejscu. */
+function relisten(scene) {
+  const doubts = L.doubts(scene.heard);
+  if (!doubts.length || job.tape.length > 100) return null;                            // długa rozmowa: szkoda telefonu
+  const e = earFor('pytanie', rateNow), fed = e.fed;
+  job.gate = 1;
+  job.tape.forEach(x => feed(x, e));
+  const heard = words(JSON.parse(e.rec.FinalResult()).result, fed), shared = (a, b) => (Math.min(a.to, b.to) - Math.max(a.from, b.from)) / (Math.max(a.to, b.to) - Math.min(a.from, b.from));
+  for (const x of doubts) {
+    const same = heard.find(q => shared(q, x) > 0.5), r = same && L.guessed(scene, x, same.w, job.over);
+    if (r) return r;
+  }
+  return null;
+}
 /* Koniec wypowiedzi: silnik oddaje ostateczne słowa, już z czasem i pewnością, i zaczyna od nowa. */
 function finish() {
   const heard = words(JSON.parse(job.ear.rec.FinalResult()).result), top = Math.max(...heard.filter(x => x.w[0] !== '[').map(L.voice)), { id, how, shown } = job;
   const list = heard.filter(x => how === 'imiona' || L.voice(x) > top - L.RULE.DEEP).map(x => x.w);                      // ciche słowa z tła nie dorzucają punktów
   const scene = { heard, past: job.past, levels: between(job.from, clock), start: job.from, end: clock };
-  const r = how === 'sam' ? L.overhear(scene, job.over) : read(list);
+  const r = how === 'sam' ? L.overhear(scene, job.over) || relisten(scene) : read(list);
   job.past = r ? [] : strangers(heard) || job.past;
   Object.assign(job, FRESH, { before: job.before.slice(job.before.length - Math.min(PRE, Math.round(job.quiet * 10))) });
   if (r) post('wynik', { id, r, tekst: known(list).join(' ') });
@@ -168,9 +182,9 @@ function hear(x) {
   } else if (!job.awake) job.before = job.before.slice(-PRE);
   if (!job.awake) {
     if (!loud) return;
-    Object.assign(job, { awake: true, behind: nearer ? behind : -99, gate: 1, fed: job.ear.fed, from: clock - seconds(job.before) });
-    job.before.forEach(feed);
-  } else feed(x);
+    Object.assign(job, { awake: true, behind: nearer ? behind : -99, gate: 1, fed: job.ear.fed, from: clock - seconds(job.before), tape: job.before.slice() });
+    job.before.forEach(q => feed(q));
+  } else { feed(x); job.tape.push(x); }
   job.quiet = loud && top > job.near - L.RULE.DEEP ? 0 : job.quiet + x.length / rateNow;    // cisza to koniec głosu tej osoby, choćby dalej w pokoju ktoś gadał
 
   /* Na bieżąco silnik oddaje same słowa. Kończymy, gdy zrobi się cicho, a przy muzyce, gdy od dłuższej chwili nic już nie zmienia wyniku. */
