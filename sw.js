@@ -1,6 +1,6 @@
 /* Apka otwiera się od razu z pamięci telefonu, także bez zasięgu. Nowa wersja dociąga się w tle i wchodzi przy następnym otwarciu. */
-const CACHE = 'ile-1';
-const FILES = ['./', 'logika.js', 'apka.js', 'manifest.webmanifest', 'ikona-192.png', 'ikona-512.png'];
+const CACHE = 'ile-2';
+const FILES = ['./', 'logika.js', 'apka.js', 'ucho.js', 'mikrofon.js', 'silnik/vosk.js', 'manifest.webmanifest', 'ikona-192.png', 'ikona-512.png'];
 
 /* Wszystkie pliki naraz i prosto z serwera: pół starej apki i pół nowej to zepsuta apka.
    Nagłówek „no-cache” jest po to, żeby przeglądarka nie trzymała skryptów na boku i zawsze pytała tutaj. */
@@ -14,8 +14,9 @@ async function refresh() {
 
 self.addEventListener('install', e => e.waitUntil(refresh().then(() => self.skipWaiting())));
 
+/* Silnik mowy trzyma ucho.js we własnej szufladzie „ile-silnik-…”: jest duży i się nie zmienia, więc nie dociąga się co otwarcie. */
 self.addEventListener('activate', e => e.waitUntil(caches.keys()
-  .then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
+  .then(keys => Promise.all(keys.filter(k => k !== CACHE && !k.startsWith('ile-silnik-')).map(k => caches.delete(k))))
   .then(() => self.clients.claim())));
 
 /* Strona odzywa się, gdy już w całości działa, więc odświeżenie nie podmieni jej skryptów w trakcie otwierania. */

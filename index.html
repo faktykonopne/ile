@@ -42,6 +42,7 @@ svg{display:block}
 #say{flex:none;display:flex;align-items:center;gap:9px;height:48px;padding:0 18px;border-radius:24px;background:var(--sisal);color:var(--ink);font-weight:800;font-size:20px}
 #say svg{height:24px;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round}
 #say[aria-pressed=true]{background:var(--red);color:#fff}
+@media (max-width:350px){#ask{gap:8px;padding-left:16px}#ask h2{font-size:22px}#say{padding:0 13px;font-size:18px}}
 #names{list-style:none;margin:0;padding:0}
 #names li{display:flex;align-items:stretch;height:58px;background:var(--c);color:var(--ink)}
 #names input{flex:1;padding:0 0 0 13px;border:0;border-radius:0;background:none;font-weight:800;font-size:30px;-webkit-user-select:text;user-select:text}
@@ -91,9 +92,11 @@ svg{display:block}
 #eye{position:absolute;top:16px;right:16px;width:38px;height:38px;color:inherit}
 [data-dark] #face,[data-dark] #pad{background:var(--ink);color:var(--c)}
 [data-dark] #face:focus-visible{outline-color:var(--c)}
-[data-phase=ask] #num,[data-phase=listen]:not([data-live]) #num{animation:oddech .7s ease-in-out infinite alternate}
+[data-phase=listen]:not([data-live]) #num{animation:oddech .7s ease-in-out infinite alternate}
 [data-phase=tally] #hint{font-weight:800;font-size:clamp(40px,11.5vmin,116px);line-height:1}
 #hint svg{height:.86em}
+#hint .mic{--l:0;display:inline-block;height:1em;vertical-align:-.14em;margin-right:.3em;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round}
+#hint .glos{fill:currentColor;stroke:none;transform-origin:50% 60%;transform:scaleY(var(--l));transition:transform .1s linear}   /* wypełnia się, gdy ktoś mówi */
 [data-over] #face{background:repeating-radial-gradient(circle at 50% 52%,var(--c) 0 11vmin,color-mix(in srgb,var(--c) 80%,var(--ink)) 11vmin 22vmin)}
 @keyframes oddech{from{transform:scale(.94)}to{transform:none}}
 

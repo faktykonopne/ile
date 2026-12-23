@@ -99,252 +99,252 @@
   const REACH = new Set(Object.keys(LIKELY).map(Number));
 
   /* ---------- Ze słuchu na rzutki ----------
-     Telefon zapisuje „trzy, sześć” tak samo jak „trzydzieści sześć”: 36. Rozróżnia je dopiero komplet wersji:
-     osobne liczby choć raz wracają ze spacją („3 6”), a prawdziwe 36 nigdy, najwyżej z myślnikiem („3-6”).
-     Sprawdzone na nagraniach: testy/nagrania.json. */
+     Telefon zna tylko te słowa. Wszystko inne wraca z silnika jako „[obce]”, dlatego nie trzeba tu niczego zgadywać z pisowni.
+     n: liczba, one i many: rzutka w to pole („dwudziestka”, „dwudziestki”), m: podwójna albo potrójna, fill: słowo, które nic nie zmienia,
+     soft: zbyt zwyczajne, żeby samo coś znaczyło, gdy telefonu nikt nie pytał. */
 
-  const WORDS = {
-    zero: 0, jeden: 1, dwa: 2, trzy: 3, cztery: 4, piec: 5, szesc: 6, siedem: 7, osiem: 8,
-    dziewiec: 9, dziesiec: 10, jedenascie: 11, dwanascie: 12, trzynascie: 13, czternascie: 14,
-    pietnascie: 15, szesnascie: 16, siedemnascie: 17, osiemnascie: 18, dziewietnascie: 19,
-    dwadziescia: 20, trzydziesci: 30, czterdziesci: 40, piecdziesiat: 50, szescdziesiat: 60,
-    siedemdziesiat: 70, osiemdziesiat: 80, dziewiecdziesiat: 90, sto: 100,
-  };
-  /* dwudziest+ka, +kę, +ki… */
-  const STEMS = {
-    jedyn: 1, dwoj: 2, troj: 3, czwor: 4, piat: 5, szost: 6, siodem: 7, osem: 8, dziewiat: 9,
-    dziesiat: 10, jedenast: 11, dwunast: 12, trzynast: 13, czternast: 14, pietnast: 15, szesnast: 16,
-    siedemnast: 17, osiemnast: 18, dziewietnast: 19, dwudziest: 20, trzydziest: 30, czterdziest: 40,
-    piecdziesiat: 50, szescdziesiat: 60, siedemdziesiat: 70, osiemdziesiat: 80, dziewiecdziesiat: 90,
-    stow: 100, set: 100,
-  };
-  const TRIPLE = /^(potrojn\w*|tripl\w*|tripel|trypl\w*|trebl\w*|trebel|t)$/;
-  const DOUBLE = /^(podwojn\w*|doubl\w*|dabl\w*|dabel|dubl\w*|dubel|debel|d)$/;
-  const BULL = /^(bull?|bulla|bula|bulls|bullseye|bol|pull|srodek|oko)$/;
-  const OUTER = /^(zielon\w*|zewnetrzn\w*|pojedyncz\w*|mal[ya])$/;
-  const MISS = /^(pudl[oa]|nic|obok|nietrafion\w*|sciana|podloga)$/;
-  const TIMES = /^(x|razy|po)$/;
-  const TENNER = /^(dych[ay]|dyche|dych|dyszk[aei]|dyszek)$/;
-  const TOTAL = /^(razem|suma|sumie|lacznie|czyli|daje)$/;
-  const FILLER = /^(no|i|a|to|ten|ta|e+|y+|hm+|mam|jest|bylo|bedzie|punkt\w*|zl|plus|oraz|potem|jeszcze|chyba|raz|w|na|za|wynik|pole|wpadl\w*|trafil\w*|rzucil\w*|rzut\w*|jedna|jedno|druga|trzecia|kurde|dobra|ok|okej)$/;
+  const WORD = {};
+  const add = (words, what) => words.split(' ').forEach(w => { WORD[w] = what; });
+  'zero jeden dwa trzy cztery pięć sześć siedem osiem dziewięć dziesięć jedenaście dwanaście trzynaście czternaście piętnaście szesnaście siedemnaście osiemnaście dziewiętnaście dwadzieścia'
+    .split(' ').forEach((w, n) => add(w, { n }));
+  'trzydzieści czterdzieści pięćdziesiąt sześćdziesiąt siedemdziesiąt osiemdziesiąt dziewięćdziesiąt sto'.split(' ').forEach((w, i) => add(w, { n: 30 + 10 * i }));
+  'jedyn dwój trój czwór piąt szóst siódem ósem dziewiąt dziesiąt jedenast dwunast trzynast czternast piętnast szesnast siedemnast osiemnast dziewiętnast dwudziest'
+    .split(' ').forEach((w, i) => { add(`${w}ka ${w}kę`, { one: i + 1 }); add(w + 'ki', { many: i + 1 }); });
+  'trzydziest czterdziest pięćdziesiąt sześćdziesiąt siedemdziesiąt osiemdziesiąt'.split(' ').forEach((w, i) => add(`${w}ka ${w}kę`, { n: 30 + 10 * i }));
+  add('setka stówa stówka', { n: 100 });
+  add('dycha dychę dyszka dyszkę', { n: 10 });
+  add('dychy dych dyszki', { tens: true });                                   // „dwie dychy”, „sześć dych”
+  add('podwójna podwójne podwójny podwójną dubel dabel', { m: 2 });
+  add('potrójna potrójne potrójny potrójną tripel trebel', { m: 3 });
+  add('bull środek', { one: 50 });
+  add('zielony zewnętrzny', { outer: true });
+  add('pudło', { one: 0 });
+  add('pudła', { many: 0 });
+  add('nic obok', { one: 0, soft: true });
+  add('dwie', { count: 2 });
+  add('same', { count: 3 });                                                  // „same pudła”
+  add('razy po', { times: true });
+  add('razem suma łącznie czyli', { total: true });
+  add('punkt punkty punktów', { points: true });
+  add('i plus oraz no to mam jest będzie wynik jedna jedno dobra ile', { fill: true });
+  add('nie', { fix: true });
+  add('cofnij cofamy pomyłka', { undo: true });
+  add('źle', { undo: true, soft: true });
+  add('fura', { bust: true });
+  const AGAIN = /\b(jeszcze raz|rewanż|nowa gra|od nowa|gramy)/;
+  const STATUS = /\b(kto teraz|kto rzuca|kto teraz rzuca|czyja (teraz )?kolej|ile (mi )?zostało|ile mam|ile brakuje)\b/;
+  const COMMANDS = 'jeszcze raz rewanż nowa gra od gramy dawaj kto teraz rzuca czyja kolej ile mi zostało brakuje'.split(' ');
+  const WORDS = [...new Set([...Object.keys(WORD), ...COMMANDS])];
 
-  const plain = s => String(s).toLowerCase().replace(/ł/g, 'l').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-  const wordsOf = text => plain(text).replace(/(\d)-(?=\d)/g, '$1')      // „4-5” to 45 zapisane cyfra po cyfrze
-    .replace(/(^|\D)([123])\/(\d)/g, '$1$2 razy $3')                     // „3/19” to „trzy dziewiętnastki”
-    .replace(/(\d\D)0([1-9])(?!\d)/g, '$1$2')                           // „20 05”, jak godzina, to „dwadzieścia, pięć”
-    .replace(/\b(dwa|trzy|czter|piec|szesc|siedem|osiem|dziewiec)y? (dziesci|dziescia|dziesiat)\b/g, '$1$2')   // „dwa dzieścia” przecięte pauzą
-    .replace(/[×*]/g, ' x ').match(/\d+|[a-z]+/g) || [];
-
-  /* „sto”, „dwadzieścia”, „trzy” to po polsku jedna liczba, a „trzy”, „sześć” dwie. */
-  function spoken(words, i) {
-    let v = WORDS[words[i]], n = 1;
-    const fits = u => u > 0 && (v && v % 100 === 0 ? u < 100 : v % 100 >= 20 && v % 10 === 0 && u < 10);
-    while (fits(WORDS[words[i + n]])) v += WORDS[words[i + n++]];
-    return { s: String(v), n };
-  }
-
-  /* Gdzie w ciągu cyfr słychać granicę między liczbami. Zbiera to ze wszystkich wersji i podpowiedzi na żywo. */
-  function seams(texts) {
-    const runs = new Map();
-    for (const t of new Set(texts)) {
-      const words = wordsOf(t);
-      let run = '', cuts = [];
-      const end = () => { if (cuts.length) runs.set(run, new Set([...(runs.get(run) || []), ...cuts])); run = ''; cuts = []; };
-      for (let i = 0; i < words.length; i++) {
-        const w = words[i], num = /^\d/.test(w) ? { s: w, n: 1 } : w in WORDS ? spoken(words, i) : null;
-        if (!num) { if (!FILLER.test(w)) end(); continue; }
-        if (run) cuts.push(run.length);
-        run += num.s;
-        i += num.n - 1;
-      }
-      end();
+  /* „sto dwadzieścia pięć” to jedna liczba, a „trzy sześć” dwie. Oddaje składniki: [100, 20, 5]. */
+  function phrase(words, i) {
+    const num = w => (WORD[w] && WORD[w].n !== undefined ? WORD[w].n : -1), out = [num(words[i])];
+    for (;;) {
+      const u = num(words[i + out.length]), last = out[out.length - 1];
+      if (u > 0 && (last === 100 && out.length === 1 ? u < 100 : last >= 20 && last < 100 && last % 10 === 0 && u < 10)) out.push(u); else return out;
     }
-    return runs;
-  }
-  function cutRun(parts, runs) {
-    const run = parts.join(''), cuts = new Set();
-    let at = 0;
-    for (const p of parts) cuts.add(at += p.length);
-    for (const [r, c] of runs) {
-      if (r.startsWith(run)) c.forEach(k => cuts.add(k));
-      else for (let o = run.indexOf(r); o >= 0; o = run.indexOf(r, o + 1)) c.forEach(k => cuts.add(o + k));
-    }
-    return [...cuts].filter(k => k < run.length).sort((a, b) => a - b).concat(run.length).map((k, i, all) => run.slice(i ? all[i - 1] : 0, k));
   }
 
-  /* Tekst jako lista: { s } to liczba, której jeszcze nie znamy znaczenia, { d } to rzutki nazwane wprost. */
-  function items(text, runs) {
-    const words = wordsOf(text), out = [];
-    let noise = 0, late = 0, m = 0, count = 0, total = null, mark = false;   // `late`: obce słowa już po pierwszej liczbie
-    const last = () => out[out.length - 1];
-    /* Rzutka nazwana słowem. `many`: „dwudziestki”, więc liczba przed nią mówi, ile ich było. */
-    const put = (d, many, digits) => {
-      let k = count;
-      const p = last();
-      if (!k && p && p.s && many && /[23]$/.test(p.s)) {
-        k = +p.s.slice(-1);
-        out.pop();
-        if (p.s.length > 1) out.push({ s: /^2.$/.test(p.s) ? '20' : p.s.slice(0, -1) });   // „22 piątki” = 20 i dwie piątki
-      } else if (!k && p && p.s === '1' && !many && !digits) out.pop();                    // „1 dwudziestka” = jedna dwudziestka
-      out.push({ d: Array.from({ length: k || 1 }, () => d) });
+  /* Słowa jako lista: { n, parts } to liczba (rzutka albo suma), { d } to rzutki nazwane wprost. `alien`: ile słów nie ma nic wspólnego z wynikiem. */
+  function items(words) {
+    const out = [], r = { out, total: null, whole: false, alien: 0 };
+    let m = 0, count = 0, outer = false, mark = false;
+    const number = parts => { if (parts.length) out.push({ n: parts.reduce((s, v) => s + v, 0), parts }); };
+    const put = (v, k = 1) => {
+      out.push({ d: Array.from({ length: k }, () => (v === 50 ? { m: 1, v: outer && m !== 2 ? 25 : 50 } : { m: v ? m || 1 : 1, v })) });
       m = count = 0;
+      outer = false;
     };
-    const number = s => {
-      const n = +s;
-      if (mark && out.length) { total = n; mark = false; return; }
-      if (!m) { if (count && n <= 20) put({ m: 1, v: n }, false, true); else { if (count) out.push({ s: String(count) }); count = 0; out.push({ s }); } return; }
-      if (n && n <= 20) return put({ m, v: n }, false, true);
-      if (n === 25 && m === 2 || n === 50) return put({ m: 1, v: 50 }, false, true);
-      if (n > 20 && n < 30) { put({ m, v: 20 }, false, true); return number(String(n - 20)); }   // „potrójna 25” to potrójna 20 i 5
-      if (n % m === 0 && n / m <= 20 && n) return put({ m, v: n / m }, false, true);             // „potrójna, 57” to potrójna 19
-      const k = +s.slice(0, 2) <= 20 && s.length > 2 ? 2 : 1;
-      put({ m, v: +s.slice(0, k) }, false, true);
-      number(s.slice(k));
+    /* „dwadzieścia dwie piątki”, „trzy dwudziestki”: ile ich było, mówi liczba tuż przed nimi. */
+    const taken = () => {
+      const p = out[out.length - 1], k = p && p.parts ? p.parts[p.parts.length - 1] : 0;
+      if (k !== 2 && k !== 3) return 0;
+      out.pop();
+      number(p.parts.slice(0, -1));
+      return k;
     };
-
     for (let i = 0; i < words.length; i++) {
-      const w = words[i], noun = w.match(/^(.+?)(ka|ke|ko|ce|ki)$/);
-      if (TRIPLE.test(w) || DOUBLE.test(w)) {
-        if (m) return null;
-        m = TRIPLE.test(w) ? 3 : 2;
-      } else if (/^\d/.test(w) || w in WORDS) {
-        const parts = [];                                                                        // cały ciąg liczb naraz, żeby dało się go pociąć
-        let j = i;
-        for (; j < words.length; j++) {
-          if (/^\d/.test(words[j])) parts.push(words[j]);
-          else if (words[j] in WORDS) { const x = spoken(words, j); parts.push(x.s); j += x.n - 1; }
-          else break;
-        }
-        i = j - 1;
-        cutRun(parts, runs).forEach(number);
-      } else if (w === 'dwie') count = 2;
-      else if (TIMES.test(w)) { if (last() && /^[23]$/.test(last().s)) count = +out.pop().s; }
-      else if (OUTER.test(w) && BULL.test(words[i + 1] || '')) { put({ m: 1, v: 25 }); i++; }
-      else if (BULL.test(w)) put({ m: 1, v: 50 });
-      else if (MISS.test(w)) put({ m: 1, v: 0 }, w === 'pudla');
-      else if (TENNER.test(w)) {
-        const p = last();
-        if (p && /^([2-9]|1[0-8])$/.test(p.s) && !m) { out.pop(); number(String(p.s * 10)); }    // „sześć dych”
-        else number(count ? '20' : '10');
-        count = 0;
-      } else if (noun && noun[1] in STEMS || /^stow[aey]$/.test(w)) {
-        const v = noun ? STEMS[noun[1]] : 100;
-        if (v <= 20) put({ m: m || 1, v }, noun[2] === 'ki'); else number(String(v));
-      } else if (TOTAL.test(w)) mark = true;
-      else if (w === 'przy' && i === words.length - 1 && out.length) number('3');               // „9 9 przy”: tak telefon słyszy „trzy”
-      else if (!FILLER.test(w)) { noise++; if (out.length || count || m) late++; }
+      const t = WORD[words[i]];
+      if (!t) r.alien++;
+      else if (t.n !== undefined) {
+        const parts = phrase(words, i), all = parts.reduce((s, v) => s + v, 0);
+        i += parts.length - 1;
+        if (mark && out.length) { r.total = all; mark = false; } else if (m) {                       // „potrójna dwadzieścia”, „podwójna czterdzieści”
+          const [v, ...rest] = parts;
+          if (all === 25 && m === 2 || all === 50) put(50);
+          else if (v > 20 && all % m === 0 && all / m <= 20) put(all / m, count || 1);                  // „potrójna, pięćdziesiąt siedem”
+          else if (v && v <= 20) { put(v, count || 1); number(rest); } else if (v && v % m === 0 && v / m <= 20) { put(v / m, count || 1); number(rest); } else return null;
+        } else if (count) {                                                                       // „trzy razy dwadzieścia”
+          const one = all <= 20 || all === 25 || all === 50;
+          if (one) put(all, count); else if (parts[0] <= 20) { put(parts[0], count); number(parts.slice(1)); } else return null;
+        } else number(parts);
+      } else if (t.one !== undefined) put(t.one, count || 1);
+      else if (t.many !== undefined) put(t.many, count || taken() || 1);
+      else if (t.tens) {
+        const p = out[out.length - 1];
+        if (count) { number([count * 10]); count = 0; } else if (p && p.n > 1 && p.n < 19) { out.pop(); number([p.n * 10]); } else number([10]);
+      } else if (t.m) { if (m) return null; m = t.m; count = count || taken(); }
+      else if (t.outer) { if (WORD[words[i + 1]] && WORD[words[i + 1]].one === 50) outer = true; else { put(25); } }
+      else if (t.count === 2 && WORD[words[i + 1]] && WORD[words[i + 1]].n !== undefined) number([2]);     // „dwie jeden” to źle usłyszane „dwa, jeden”
+      else if (t.count) count = t.count;
+      else if (t.times) count = count || taken();
+      else if (t.total) mark = true;
+      else if (t.points) r.whole = true;
+      else if (!t.fill) r.alien++;
     }
     if (m) return null;
-    if (count) out.push({ s: String(count) });
-    /* „11 20 26” po „jedenaście, dwadzieścia, sześć”: Chrome umie powtórzyć dwudziestkę. 25 zostaje, bo to zielony środek.
-       Samo „20 26” to raczej „dwadzieścia, dwadzieścia, sześć”, ale bywa, że to dopiero dwie pierwsze rzutki. */
-    const twice = i => i > 0 && out[i - 1].s === '20' && /^2[1-9]$/.test(out[i].s), unsure = out.length === 2 && twice(1);
-    if (out.length > 2) out.forEach((x, i) => { if (twice(i) && x.s !== '25') x.s = x.s[1]; });
-    return { unsure, out, noise, late, total, whole: mark || words.some(w => /^punkt/.test(w)) };   // „razem 20”, „20 punktów”: to już wszystko
+    if (count) number([count]);
+    if (mark) r.whole = true;
+    return r;
   }
 
   /* Ile „kosztuje” takie odczytanie: im rzadsze trafienie, tym drożej. Wartość z podwójnej lub potrójnej mało kto podaje samą liczbą. */
   const price = n => { const f = fields(n); return f.length ? (n > 20 ? 0.9 : 0) - Math.log(f.reduce((s, d) => s + chance(d), 0.002)) : Infinity; };
   const value = n => { const [d, ...or] = fields(n); return or.length ? Object.assign({}, d, { or }) : d; };
 
-  /* Na jakie rzutki da się rozłożyć liczba usłyszana wśród innych: 9 → 9, 26 → 20 i 6, 36 → podwójna 18.
-     `glued`: kawałek ciągu, w którym nic nie wskazuje granic („369”). Prawdziwe „36, 9” telefon zawsze rozdziela, więc to raczej 3, 6 i 9.
-     Zera też nikt prawie nie mówi, tylko „pudło”. */
-  function ways(s, room, glued) {
-    if (room < 1) return [];
-    const out = [], n = +s, clean = s === '0' || s[0] !== '0', ten = n - n % 10, odd = !glued ? 0 : n > 29 ? 5 : n ? 0 : 4;
-    if (clean && fields(n).length) out.push({ d: [value(n)], c: price(n) + odd });
-    if (/^0[1-9]$/.test(s)) out.push({ d: [value(n)], c: price(n) });                            // „2005”, jak rok: dwudziestka i piątka
-    if (clean && n > 20 && n < 70 && n % 10 && room > 1) out.push({ d: [value(ten), value(n % 10)], c: price(ten) + price(n % 10) + odd });
-    if (/^[23](1\d|20)$/.test(s) && +s[0] <= room) out.push({ d: Array(+s[0]).fill(value(+s.slice(1))), c: 2 + s[0] * price(+s.slice(1)) });   // „320” = trzy dwudziestki
-    for (let k = 1; k <= 2 && k < s.length; k++) {
-      const a = s.slice(0, k), rest = s.slice(k);
-      if (k === 2 && a[0] === '0' || rest === '0' && n <= 180) continue;
-      for (const x of ways(a, room - 1, true)) for (const y of ways(rest, room - x.d.length, true)) out.push({ d: x.d.concat(y.d), c: x.c + y.c + 2 });
-    }
-    return out;
-  }
-
-  /* Rzutki z całej listy albo null, gdy się w trzech nie mieszczą. Najtańsze odczytanie wygrywa. */
+  /* Najwyżej trzy rzutki z listy. „Dwadzieścia sześć” wśród innych to raczej 20 i 6 niż podwójna 13, a suma i tak jest ta sama.
+     Pola za 70, 80 ani 90 nie ma, więc „dziewięćdziesiąt, jedenaście” to dziewięć, dziesięć i jedenaście. */
   function darts(list) {
     let all = [{ d: [], c: 0 }];
     for (const x of list) {
-      all = all.flatMap(a => (x.d ? [{ d: x.d, c: 0 }] : ways(x.s, 3 - a.d.length)).map(b => ({ d: a.d.concat(b.d), c: a.c + b.c })))
-        .filter(a => a.d.length <= 3);
+      const ways = x.d ? [{ d: x.d, c: 0 }] : [[x.n], x.parts.length === 2 ? x.parts : x.n > 60 && x.n < 100 ? [x.n / 10, 10] : null].filter(p => p && p.every(n => fields(n).length))
+        .map(p => ({ d: p.map(value), c: p.reduce((s, n) => s + price(n), 0) }));
+      all = all.flatMap(a => ways.map(b => ({ d: a.d.concat(b.d), c: a.c + b.c }))).filter(a => a.d.length <= 3);
     }
-    return all.sort((a, b) => a.c + 1.2 * (3 - a.d.length) - b.c - 1.2 * (3 - b.d.length))[0] || null;
+    return all.length ? all.sort((a, b) => a.c + 1.2 * (3 - a.d.length) - b.c - 1.2 * (3 - b.d.length))[0].d : null;
   }
 
-  function read(text, runs) {
-    const said = plain(text).split(/\bnie\b/), fixed = said.length > 1 && read(said.pop(), runs);
-    if (fixed) return fixed;                                                                     // „siedem, nie, siedemdziesiąt”
-    const r = items(text, runs);
-    if (!r || !r.out.length || r.late > 2) return null;
-    const list = r.out, one = list.length === 1 && list[0].s, val = x => (x.s ? +x.s : sum(x.d));
-    if (one && String(+one) === one && +one <= 180) return REACH.has(+one) ? { pts: +one, darts: null, noise: r.noise, whole: r.whole } : null;
-    /* „7, 70”: jedną rzutką nie da się zdobyć więcej niż 60, więc taka dziesiątka na końcu to suma albo poprawka.
-       Chrome umie też oddać z „sześćdziesiąt” samo „6”, a całość dopiero po powtórzeniu. */
-    const tail = list[list.length - 1].s, first = list[0].s;
-    if (tail && +tail % 10 === 0 && REACH.has(+tail) && list.every(x => x.s !== '100') && (+tail > 60 || list.length === 2 && +tail === 60 && first === '6')) {
-      const sure = darts(list.slice(0, -1));
-      return { pts: +tail, darts: sure && sum(sure.d) === +tail ? sure.d : null, noise: r.noise };
-    }
-    let got = darts(list);
-    if (!got && list.length > 3) {
-      const end = val(list[list.length - 1]), rest = list.slice(0, -1), sure = darts(rest);
-      if (sure && sum(sure.d) === end) return { pts: end, darts: sure.d, noise: r.noise };       // „20, 5, 1, 26”: na końcu suma
-      const more = list.slice(2).map(val);
-      if (more.every(v => v === more[0])) got = darts(list.slice(0, 3));                         // „20 20 20 20”: telefon się zaciął
-    }
-    if (r.total !== null) return REACH.has(r.total) ? { pts: r.total, darts: got && sum(got.d) === r.total ? got.d : null, noise: r.noise } : null;
-    if (got) return { pts: sum(got.d), darts: got.d, noise: r.noise, unsure: r.unsure };
-    const pts = list.reduce((s, x) => s + val(x), 0);                                             // „sto”, „dwadzieścia”
-    return list.length < 4 && list.every(x => x.s) && REACH.has(pts) ? { pts, darts: null, noise: r.noise + 1 } : null;
+  /* Wynik ze słów albo null. darts: null znaczy, że padła sama suma. */
+  function read(words) {
+    const cut = words.lastIndexOf('nie'), fixed = cut >= 0 && cut < words.length - 1 && read(words.slice(cut + 1));
+    if (fixed) return fixed;                                                                      // „siedem, nie, siedemdziesiąt”
+    const r = items(words);
+    if (!r || !r.out.length) return null;
+    const { total, whole, alien } = r, val = x => (x.d ? sum(x.d) : x.n), same = (a, b) => a.map(val).join() === b.map(val).join();
+    let list = r.out;
+    const half = list.length / 2;
+    if (list.length === 2 && list[1].n > 60 && list[0].n * 10 === list[1].n) list = list.slice(1);     // „siedem… siedemdziesiąt”
+    if (list.every(x => x.n > 20 && x.n === list[0].n)) list = list.slice(0, 1);                    // „sześćdziesiąt… sześćdziesiąt!”: ktoś powtarza, a nie dodaje
+    else if (!darts(list) && Number.isInteger(half) && same(list.slice(0, half), list.slice(half))) list = list.slice(0, half);
+    const before = darts(list.slice(0, -1)), end = list[list.length - 1];
+    let d = list.length === 1 && !end.d ? null : darts(list), pts = d ? sum(d) : list.reduce((s, x) => s + val(x), 0);
+    if (total !== null) { if (pts !== total) d = null; pts = total; }
+    else if (before && (before.length === 3 || !d && list.length > 1) && sum(before) === val(end)) { d = before; pts = sum(d); }   // „dwadzieścia, pięć, jeden, dwadzieścia sześć”: na końcu suma
+    else if (!d && (list.length > 1 || end.d)) return null;
+    return REACH.has(pts) ? { pts, darts: d, whole, alien } : null;
   }
 
-  /* Telefon podaje kilka wersji tego, co usłyszał, od najpewniejszej. Głosują: liczy się miejsce na liście, brak obcych słów
-     („sześćdziesiąt” zamiast „sześć dzieci”) i komplet trzech rzutek. */
-  function score(texts, seen = []) {
-    const runs = seams(texts.concat(seen)), votes = new Map();
-    texts.forEach((t, i) => {
-      const r = read(t, runs);
-      if (!r) return;
-      const w = (i ? 0.6 : 1) * 0.3 ** r.noise * (r.darts && r.darts.length === 3 ? 2 : 1), v = votes.get(r.pts);
-      if (v) { v.w += w; if (w > v.top) Object.assign(v, { r, top: w }); } else votes.set(r.pts, { r, w, top: w });
-    });
-    const best = [...votes.values()].sort((a, b) => b.w - a.w)[0];
-    return best ? { pts: best.r.pts, darts: best.r.darts, whole: !!best.r.whole, unsure: !!best.r.unsure } : null;
-  }
-  const parseScore = text => { const r = score([text]); return r ? r.pts : null; };
-
-  const UNDO = /\b(cofnij|cofnac|cofamy|cofaj|cofka|pomylka|zle|blad)\b/;
-  const AGAIN = /\b(jeszcze|rewanz|od nowa|nowa gra|tak|no|dawaj|gramy|jasne|pewnie)\b/;
-  const STATUS = /\b(kto|czyja|czyj)\b.*\b(teraz|rzuca|kolej|kolejka)\b|\bile (mam|ma|zostalo|zostaje|brakuje)\b/;
-  const BUST = /\b(fura|bust|spalone|spalona|za duzo)\b/;
-
-  /* Co ktoś miał na myśli: wynik, „cofnij”, „fura”, pytanie o stan albo zgodę na rewanż. `seen` to podpowiedzi z czasu mówienia.
-     `whole`: ktoś powiedział wprost, że to cała suma, więc nie ma na co czekać. `unsure`: wygląda na komplet, ale lepiej jeszcze poczekać. */
-  function understand(heard, over, seen) {
-    const texts = [].concat(heard);
-    for (const t of texts) {
-      const s = plain(t);
-      if (UNDO.test(s)) {
-        const r = score(texts.map(x => plain(x).replace(UNDO, ' ')), seen);
-        return { kind: 'undo', pts: r ? r.pts : null, darts: r ? r.darts : null };
-      }
-      if (over) { if (AGAIN.test(s)) return { kind: 'again' }; continue; }
-      if (STATUS.test(s)) return { kind: 'status' };
-      if (BUST.test(s)) return { kind: 'bust' };
+  /* Co ktoś miał na myśli: wynik, „cofnij”, „fura”, pytanie o stan albo zgodę na rewanż.
+     `whole`: ktoś powiedział wprost, że to cała suma, więc nie ma na co czekać. `alien`: ile słów było nie na temat.
+     `asked`: telefon sam o to pytał, więc na rewanż wystarczy zwykłe „dawaj”. */
+  function understand(said, over, asked) {
+    const words = Array.isArray(said) ? said : said.toLowerCase().match(/[\p{L}[\]]+/gu) || [], text = words.join(' ');
+    const has = what => words.some(w => WORD[w] && WORD[w][what]);
+    if (has('undo')) {
+      const r = over ? null : read(words.filter(w => !(WORD[w] && WORD[w].undo)));
+      return { kind: 'undo', pts: r ? r.pts : null, darts: r ? r.darts : null, alien: r ? r.alien : words.filter(w => !WORD[w]).length };
     }
-    const r = over ? null : score(texts, seen);
-    return r && Object.assign({ kind: 'score', pts: r.pts, darts: r.darts, whole: r.whole }, r.unsure && { unsure: true });
+    const spare = words.filter(w => !WORD[w] && !COMMANDS.includes(w)).length;
+    if (over) return AGAIN.test(text) || asked && !words.includes('nie') && (words.includes('dawaj') || words.includes('dobra')) ? { kind: 'again', alien: spare } : null;
+    if (STATUS.test(text)) return { kind: 'status', alien: spare };
+    if (has('bust')) return { kind: 'bust', alien: spare };
+    const r = read(words);
+    return r && Object.assign({ kind: 'score' }, r);
   }
 
-  /* „Gra Kuba, Ola i Bartek” → trzy imiona. Jedno słowo to jedno imię. */
-  const NOT_NAME = /^(i|a|oraz|plus|gra|graja|gramy|dodaj|jeszcze|potem|tez|bedzie|beda|no|to|ja|my|z|ze|ee+|yy+|hm+)$/;
-  function namesFrom(text) {
-    const words = String(text).match(/[\p{L}][\p{L}'-]*/gu) || [];
-    const names = words.filter(w => !NOT_NAME.test(plain(w))).map(w => (w[0].toUpperCase() + w.slice(1)).slice(0, 14));
+  /* Ile ciszy znaczy „skończyłem”, w ms. Trzy rzutki to komplet, ale po jednej czy dwóch ktoś może jeszcze szukać następnej.
+     Kto nie chce czekać, mówi „dwadzieścia punktów” albo pacnie. */
+  const more = r => !!r && r.kind === 'score' && !r.whole && (r.darts ? r.darts.length < 3 : r.pts > 0 && r.pts <= 20 || r.pts === 25);
+  const patience = r => (!r ? 1500 : more(r) ? 2600 : 1000);
+
+  /* Telefonu nikt nie pytał, więc słyszy wszystko, co się dzieje w pokoju. Wynik poznaje po tym, że ktoś powiedział go osobno: chwila ciszy,
+     same słowa wyniku, chwila ciszy. Trzy rzutki po kolei („trzy, sześć, dziewięć”) w rozmowach prawie się nie zdarzają, więc im wystarcza krótki
+     oddech, nawet w środku cudzej gadaniny. Dwóm nie: obok mogła być trzecia, tylko przekręcona. Głosy wyraźnie cichsze od mówiącego to tło: ani nie przeszkadzają, ani nic nie dorzucają.
+     Słowa mają postać { w, from, to, sure, loud }: sekundy, pewność 0–1 i głośność w dB. `levels`: głośność co 0,02 s od chwili `start`. */
+  const RULE = { PAUSE: 0.9, BREATH: 0.15, HOLD: 2.7, FAR: 8, DEEP: 12, GAP: 0.35, SURE: 0.6, SOFT: 0.9, KIN: 0.4 };
+  /* „Sto”, „kto”, „sześć” i „trzy” to prawie sam szelest, więc nawet powiedziane normalnie są cichsze od innych słów. O tyle dB. */
+  const HUSHED = { sto: 9, kto: 9, sześć: 5, trzy: 5 }, voice = x => x.loud + (HUSHED[x.w] || 0);
+  /* „Pudło” i „pudła”, „sto” i „stówa”: silnik dzieli pewność między podobne słowa, które znaczą to samo, więc wystarcza mniejsza. */
+  const stem = w => w.replace(/([aeyioęąó]|ów)$/, ''), kin = new Set(['sto', 'stówa', 'stówka', 'setka', 'i', 'no', 'to']);
+  for (const w of Object.keys(WORD)) if (stem(w).length > 3 && Object.keys(WORD).some(q => q !== w && stem(q) === stem(w))) kin.add(w);
+  const enough = w => (kin.has(w) ? RULE.KIN : is(w, 'soft') || is(w, 'fill') ? RULE.SOFT : RULE.SURE);
+  const isWord = w => !!WORD[w] || COMMANDS.includes(w), is = (w, what) => !!WORD[w] && !!WORD[w][what];
+
+  /* Ktoś mówił, a silnik nie ułożył z tego żadnego słowa: to też było coś obcego. */
+  function gaps(heard, levels, start, end, top) {
+    const out = [], at = s => Math.max(0, Math.round((s - start) / 0.02));
+    for (let i = 0, from = start; i <= heard.length; i++) {
+      const x = heard[i], loud = [];
+      for (let k = at(from + 0.08); k < Math.min(levels.length, at((x ? x.from : end) - 0.08)); k++) if (levels[k] > top - RULE.FAR) loud.push(start + k * 0.02);
+      if (loud.length * 0.02 > RULE.GAP) out.push({ w: '[obce]', from: loud[0], to: loud[loud.length - 1], sure: 1, loud: top });
+      if (x) { out.push(x); from = x.to; }
+    }
+    return out;
+  }
+  /* Słowa powiedziane osobno: czy to wynik albo polecenie. Same zwyczajne („nic”, „no dobra”) nie wystarczą. */
+  function alone(words, over) {
+    const r = understand(words, over);
+    return r && !r.alien && words.some(w => !is(w, 'soft') && !is(w, 'fill') && !is(w, 'fix')) && words.filter(w => is(w, 'fill')).length <= 3 ? r : null;
+  }
+  const listed = r => r.kind === 'score' && !!r.darts && r.darts.length > 1, big = r => r.kind === 'score' && r.pts > 20;
+  const own = x => isWord(x.w) && x.sure >= enough(x.w);
+
+  function overhear({ heard, past, levels, start, end }, over) {
+    let found = null;
+    for (let i = 0; i < heard.length; i++) {
+      if (!own(heard[i])) continue;
+      const from = i;
+      while (heard[i + 1] && own(heard[i + 1]) && heard[i + 1].from - heard[i].to < RULE.HOLD) i++;
+      const words = heard.slice(from, i + 1);
+      found = around(words.reduce((a, b) => (voice(b) > voice(a) ? b : a)), Math.max(...words.map(x => x.loud))) || found;
+    }
+    return found;
+
+    /* Wynik, do którego należy to słowo, najmocniej powiedziane z sąsiednich, więc wiadomo, co jest przy nim tylko tłem. `loud`: jak głośno
+       słychać tę osobę. W jednym wyniku głos zmienia się o kilka dB, więc słowo cichsze o DEEP mówi ktoś inny. Cudze przestaje przeszkadzać
+       już przy FAR, chyba że styka się z wynikiem: wtedy to może być przekręcona rzutka. */
+    function around(seed, loud) {
+      const near = [...past, ...gaps(heard, levels, start, end, loud)], runs = [];
+      const quiet = (x, i) => (own(x) ? voice(x) <= voice(seed) - RULE.DEEP
+        : x.loud <= loud - ([near[i - 1], near[i + 1]].some(q => q && own(q) && Math.max(q.from - x.to, x.from - q.to) < RULE.BREATH && voice(q) > voice(seed) - RULE.DEEP) ? RULE.DEEP : RULE.FAR));
+      near.forEach((x, i) => {
+        if (quiet(x, i)) return;
+        const u = runs[runs.length - 1];
+        if (own(x) && u && u.own && x.from - u.to < RULE.HOLD) { u.words.push(x); u.to = x.to; } else runs.push({ own: own(x), words: [x], from: x.from, to: x.to });
+      });
+      const i = runs.findIndex(u => u.words.includes(seed)), run = runs[i], prev = runs[i - 1], next = runs[i + 1], r = alone(run.words.map(x => x.w), over);
+      if (!r) return null;
+      const need = listed(r) && r.darts.length === 3 && run.words.every(x => x.sure >= RULE.SOFT) ? RULE.BREATH : RULE.PAUSE;
+      return (!prev || run.from - prev.to >= need) && (!next || next.from - run.to >= need && (listed(r) || big(r))) ? r : null;
+    }
+  }
+  /* Na bieżąco, z samych słów: wynik już padł, a teraz ktoś mówi o czymś innym, więc nie ma na co czekać. */
+  function passed(words, over) {
+    for (let i = 0, alien = words.filter(w => !isWord(w)).length; alien > 1 && i < words.length; i++) {
+      if (!isWord(words[i])) { alien--; continue; }
+      let j = i;
+      while (isWord(words[j])) j++;
+      const r = alien > 1 && alone(words.slice(i, j), over);
+      if (r && (listed(r) || big(r))) return true;
+      i = j - 1;
+    }
+    return false;
+  }
+
+  /* „Gra Kuba, Ola i Bartek” → trzy imiona. */
+  const NOT_NAME = new Set('i oraz plus gra grają gramy ja no to jeszcze'.split(' '));
+  /* Słowa, których silnik ma się spodziewać. Powtórzone na liście jest dla niego częstsze: popularne imię wygrywa z podobnym rzadkim,
+     a „i” nie zrasta się z następnym. Bez czterech imion, które brzmią jak „i Ewa”, „i Aga”, „i Ela” i „Olek”. */
+  const OFTEN = ('kuba michał tomek paweł piotrek krzysiek maciek bartek marcin mateusz łukasz adam kamil dawid karol wojtek marek grzesiek szymon filip patryk dominik ' +
+    'damian rafał robert daniel adrian sebastian przemek janek antek franek staszek stasiek jurek jacek darek mariusz artur hubert igor oskar kacper wiktor ' +
+    'olek alek konrad krystian norbert eryk radek sławek arek mikołaj andrzej zbyszek leszek heniek jarek mirek tadek witek jan piotr krzysztof maciej ' +
+    'tomasz bartosz jakub grzegorz ' +
+    'ola ania kasia magda gosia asia basia zosia marta monika agnieszka aga ewa iza julka julia natalia karolina paulina weronika klaudia patrycja dominika ' +
+    'sylwia justyna emilia emilka zuza zuzia zuzanna hania maja oliwia nikola wiktoria ela ala beata renata kinga aneta dorota joanna anna aleksandra lena ' +
+    'laura gabrysia sandra martyna milena daria angelika ewelina edyta iwona agata aśka kaśka jola krysia marysia tosia alicja olga nina pola iga amelia').split(' ');
+  const nameWords = all => [...all.filter(n => !['iwa', 'jaga', 'mela', 'oleg'].includes(n)), ...NOT_NAME, ...Array(600).fill('i'), ...Array(14).fill(OFTEN).flat()];
+  function namesFrom(words) {
+    const names = words.filter(w => !NOT_NAME.has(w) && w[0] !== '[').map(w => (w[0].toUpperCase() + w.slice(1)).slice(0, 14));
     return names.filter((n, i) => names.indexOf(n) === i);
   }
 
@@ -385,7 +385,7 @@
     };
   }
 
-  const api = { sum, newGame, who, left, winner, play, addDart, endTurn, undo, dropPlayer, ORDER, fields, likely, finish, chance, plain, parseScore, understand, namesFrom, makeWatcher, REACH };
+  const api = { sum, newGame, who, left, winner, play, addDart, endTurn, undo, dropPlayer, ORDER, fields, likely, finish, chance, REACH, WORDS, NOT_NAME: [...NOT_NAME], understand, more, patience, alone, overhear, passed, voice, RULE, nameWords, namesFrom, makeWatcher };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Logika = api;
 })(typeof self !== 'undefined' ? self : this);
