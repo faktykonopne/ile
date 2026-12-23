@@ -67,8 +67,10 @@ const wire = (text, shine = true, tall = 1) => {
 };
 /* Jeśli jest miejsce w pionie, cyfry rosną w górę przy tej samej grubości drutu: mają być czytelne z linii rzutu. */
 function wireInto(svg, text) {
-  const { width } = wire(text), r = svg.getBoundingClientRect(), digits = String(text).length;
+  const { width } = wire(text), digits = String(text).length;
   const w = Math.max(width, svg.id === 'logo' ? 0 : digits * 92 + (digits - 1) * 17) + 8;   // stałe miejsce na cyfrę, żeby licznik nie skakał
+  svg.setAttribute('viewBox', `0 0 ${w} 168`);                                     // mierzymy przy zwykłych proporcjach, a nie po poprzedniej liczbie
+  const r = svg.getBoundingClientRect();
   const tall = r.width ? Math.min(1.6, Math.max(1, (r.height / r.width * w - 8) / 160)) : 1, h = 160 * tall + 8;
   svg.setAttribute('viewBox', `${(width - w) / 2} -4 ${w} ${h}`);
   svg.setAttribute('aria-label', text);
@@ -464,8 +466,9 @@ function hear(live, { brief, limit, once, line, ready, held } = {}) {
       clearTimeout(quiet);
       quiet = setTimeout(done, pause);
     };
-    rec.onerror = e => { error = e.error; };
-    rec.onend = () => { if (ear === me) ear = null; gone(); finish('end'); };
+    const stopped = () => { if (ear === me) ear = null; gone(); finish('end'); };
+    rec.onerror = e => { error = e.error; me.fresh = false; setTimeout(stopped, 500); };   // Safari po odmowie nie przysyła już końca
+    rec.onend = stopped;
     ear = me;
     if (held) { if (ready) ready(); return; }
     try { if (line) rec.start(line.track); else rec.start(); } catch { ear = null; gone(); error = line ? 'audio-capture' : 'start'; finish('end'); }
@@ -489,8 +492,10 @@ function deaf(why) {
 }
 const NO_MIC = ['not-allowed', 'service-not-allowed', 'audio-capture'];
 function earBroken(out, again, auto) {
-  if (NO_MIC.includes(out.error)) deaf('Nie mam dostępu do mikrofonu. Dotykaj pól na tablicy.');
-  else if (out.error === 'network') deaf('Głos potrzebuje internetu. Na razie dotykaj pól na tablicy.');
+  const noService = out.error === 'service-not-allowed';                      // mikrofon jest, a mowy nikt nie rozpozna
+  if (out.error === 'network' || noService && navigator.onLine === false) deaf('Głos potrzebuje internetu. Na razie dotykaj pól na tablicy.');
+  else if (noService) deaf('Rozpoznawanie mowy jest zablokowane. Dotykaj pól na tablicy.');
+  else if (NO_MIC.includes(out.error)) deaf('Nie mam dostępu do mikrofonu. Dotykaj pól na tablicy.');
   else if (out.dead && IOS && (auto && works || ++silent < 2)) return false;  // raz to może być zwykła cisza, a przy kamerze ktoś mógł tylko podejść
   else if (out.dead && cam.on) { silent = 0; camStop(); cam.refused = true; idle('Przy włączonej kamerze nic nie słyszę. Pacnij i powiedz.'); }
   else if (out.dead || out.lost && again && !works) {

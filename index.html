@@ -106,9 +106,9 @@ svg{display:block}
 #slots svg{height:var(--n)}
 #slots li:empty{opacity:.32}
 #board{width:100%;height:100%;touch-action:none;cursor:crosshair}
-#foot{display:flex;align-items:center;gap:12px;padding:6px 18px 12px}
-#note{flex:1;font-size:18px;line-height:1.15}
-#rest{flex:none;height:54px;padding:0 24px;border-radius:27px;background:var(--ink);color:var(--c);font-weight:800;font-size:24px}
+#foot{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;min-height:81px;padding:6px 18px 12px}
+#note{flex:1 1 140px;display:grid;align-content:center;min-height:2.3em;font-size:18px;line-height:1.15}   /* stałe miejsce, żeby tarcza nie uciekała spod palca */
+#rest{flex:none;margin-left:auto;height:54px;padding:0 24px;border-radius:27px;background:var(--ink);color:var(--c);font-weight:800;font-size:24px}
 [data-dark] #rest{background:var(--c);color:var(--ink)}
 
 #strip{display:flex;background:var(--ink)}
@@ -152,13 +152,15 @@ nav button:active,#plus:active{background:#372f25}
   #who{font-size:clamp(44px,min(15vmin,9.6vw),150px)}
   #hits{grid-area:1/2/-1/3}
 }
-@media (orientation:landscape) and (min-width:760px){
+@media (orientation:landscape) and (min-width:760px) and (min-height:521px){
   #pad{grid-template:auto minmax(0,1fr) auto/minmax(280px,38%) minmax(0,1fr)}
   #head{grid-template:auto minmax(0,1fr) auto/minmax(0,1fr);padding:28px 0 0 28px;grid-row:1/3}
   #padnum{grid-row:2;grid-column:1;width:100%;height:100%;max-height:40vh}
   #slots{margin-top:18px}
   #board{grid-row:1/-1;grid-column:2;padding:14px}
   #foot{padding:12px 0 24px 28px;flex-direction:column;align-items:flex-start}
+  #note{flex:none}
+  #rest{margin-left:0}
 }
 /* telefon położony na boku */
 @media (orientation:landscape) and (max-height:520px){
@@ -176,11 +178,15 @@ nav button:active,#plus:active{background:#372f25}
   #hint{font-size:25px}
   #table li{padding:3px 6px;flex-direction:row;justify-content:center;gap:10px;border-top-width:5px}
   #table svg{height:21px}
-  #pad{grid-template:auto minmax(0,1fr) auto/minmax(190px,36%) minmax(0,1fr)}
-  #head{grid-template:auto auto auto/minmax(0,1fr);padding:10px 0 0 16px}
-  #padnum{grid-row:2;grid-column:1;height:84px;justify-self:start}
+  /* tarcza bierze tyle szerokości, ile ma wysokości, a imię, rzutki i liczba dzielą się resztą */
+  #pad{--b:min(60vw - 67px,100vh - 44px);grid-template:minmax(0,1fr) auto/minmax(0,1fr) var(--b)}
+  #head{align-content:center;padding:4px 10px 0 16px}
+  #padnum{height:clamp(56px,(100vw - 324px - var(--b))/1.9,112px)}
   #board{grid-row:1/-1;grid-column:2;padding:4px}
-  #foot{padding:6px 0 10px 16px;flex-direction:column-reverse;align-items:flex-start;grid-row:3}
+  #foot{padding:4px 10px 10px 16px}
+}
+@supports (height:100dvh){
+  @media (orientation:landscape) and (max-height:520px){#pad{--b:min(60vw - 67px,100dvh - 44px)}}
 }
 @media (max-height:600px) and (orientation:portrait){
   #names li{height:54px}
