@@ -188,6 +188,14 @@ nav button:active,#plus:active{background:#372f25}
 @supports (height:100dvh){
   @media (orientation:landscape) and (max-height:520px){#pad{--b:min(60vw - 67px,100dvh - 44px)}}
 }
+/* iPhone, apka z ikony: system rozmywa wąski pas pod zegarem, więc imię i liczba schodzą niżej */
+@supports (-webkit-touch-callout:none){
+  @media (display-mode:standalone) and (orientation:portrait){
+    #face{padding-top:32px}
+    #head{padding-top:32px}
+    #setup header{padding-top:36px}
+  }
+}
 @media (max-height:600px) and (orientation:portrait){
   #names li{height:54px}
   [data-pad] #strip{display:none}

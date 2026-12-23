@@ -494,7 +494,7 @@ const NO_MIC = ['not-allowed', 'service-not-allowed', 'audio-capture'];
 function earBroken(out, again, auto) {
   const noService = out.error === 'service-not-allowed';                      // mikrofon jest, a mowy nikt nie rozpozna
   if (out.error === 'network' || noService && navigator.onLine === false) deaf('Głos potrzebuje internetu. Na razie dotykaj pól na tablicy.');
-  else if (noService) deaf('Rozpoznawanie mowy jest zablokowane. Dotykaj pól na tablicy.');
+  else if (noService) deaf(navigator.standalone ? 'Z ikony głos tu nie działa. Otwórz apkę w Safari albo dotykaj pól.' : 'Rozpoznawanie mowy jest zablokowane. Dotykaj pól na tablicy.');
   else if (NO_MIC.includes(out.error)) deaf('Nie mam dostępu do mikrofonu. Dotykaj pól na tablicy.');
   else if (out.dead && IOS && (auto && works || ++silent < 2)) return false;  // raz to może być zwykła cisza, a przy kamerze ktoś mógł tylko podejść
   else if (out.dead && cam.on) { silent = 0; camStop(); cam.refused = true; idle('Przy włączonej kamerze nic nie słyszę. Pacnij i powiedz.'); }
