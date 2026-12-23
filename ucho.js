@@ -76,13 +76,15 @@ function earFor(how, rate) {
 
 let job = null;                                                                        // co teraz robi: { id, how, over, ear, awake, … }
 let rateNow = 48000;
-function listen({ id, jak: how, koniec: over }) {
+function listen({ id, jak: how, koniec: over, popraw }) {
   if (job && job.awake) job.ear.rec.FinalResult();
-  job = how ? Object.assign({ id, how, over, ear: earFor(how, rateNow), before: [], since: 0, from: 0, fed: 0, behind: -99, gate: 1,
-    past: [{ w: '[obce]', from: 0, to: clock - 9, sure: 1, loud: 0 }] }, FRESH, { mid: 2 }) : null;
+  job = how ? Object.assign({ id, how, over, fix: popraw ? { pts: popraw.pts, early: popraw.zaraz, late: popraw.dawno, until: clock + popraw.przez } : null, ear: earFor(how, rateNow), before: [], since: 0, from: 0, fed: 0, behind: -99, gate: 1,
+    past: [{ w: '[obce]', cut: true, from: 0, to: clock - 9, sure: 1, loud: 0 }] }, FRESH, { mid: 2 }) : null;             // `cut`: to, co ktoś mówił, zanim zacząłem słuchać
 }
 
 const PRE = 6, FAR_BACK = 12;                                                          // tyle kawałków sprzed pierwszego głosu też trafia do silnika, bo inaczej gubi początek słowa
+/* Kto odzywa się, gdy telefon ledwo zaczął słuchać, nie ma przed głosem żadnej ciszy i silnik gubi mu krótkie „nie”. Dlatego dostaje 0,3 s sztucznej. */
+const stillness = () => Float32Array.from({ length: Math.round(rateNow * 0.3) }, (_, i) => Math.sin(i * i) * 1.5e-4);
 function feed(x, e = job.ear) {
   const gain = 32768 * 10 ** (Math.min(30, Math.max(-6, -14 - voice)) / 20);    // z daleka jest cicho, a silnik lubi zwykłą głośność
   if (e.size < x.length) { if (e.at) M._free(e.at); e.at = M._malloc(x.length * 4); e.size = x.length; }
@@ -107,7 +109,7 @@ const words = (list, fed = job.fed) => (list || []).map(q => {
 const known = list => list.filter(w => w[0] !== '[');
 function read(list) {
   if (!known(list).length) return null;
-  if (job.how !== 'imiona') return L.understand(list, job.over, job.how === 'pytanie');
+  if (job.how !== 'imiona') return L.understand(list, job.over, job.how === 'pytanie', job.fix && Object.assign({ open: job.from <= job.fix.until }, job.fix));
   const got = L.namesFrom(list);
   return got.length ? { kind: 'names', names: got } : null;
 }
@@ -115,7 +117,7 @@ function read(list) {
 const FRESH = { awake: false, live: '', shown: '', quiet: 0, sign: '', near: -99, mid: 0 };
 const seconds = chunks => chunks.reduce((s, x) => s + x.length, 0) / rateNow;
 /* To, co już padło i nie było wynikiem, dla następnej wypowiedzi jest tylko cudzą rozmową. */
-const strangers = heard => heard.length && heard.slice(-6).map(x => Object.assign({}, x, { w: '[obce]', sure: 1 }));
+const strangers = heard => heard.length && heard.slice(-6).map(x => Object.assign({}, x, { w: '[obce]', sure: 1, said: L.own(x) ? x.w : '' }));
 /* Gdy w wyniku niepewne jest jedno słowo, przesłuchuje wszystko jeszcze raz, znając tylko słowa gry, i sprawdza, co wtedy słychać w tym miejscu. */
 function relisten(scene) {
   const doubts = L.doubts(scene.heard);
@@ -125,7 +127,7 @@ function relisten(scene) {
   job.tape.forEach(x => feed(x, e));
   const heard = words(JSON.parse(e.rec.FinalResult()).result, fed), shared = (a, b) => (Math.min(a.to, b.to) - Math.max(a.from, b.from)) / (Math.max(a.to, b.to) - Math.min(a.from, b.from));
   for (const x of doubts) {
-    const same = heard.find(q => shared(q, x) > 0.5), r = same && L.guessed(scene, x, same.w, job.over);
+    const same = heard.find(q => shared(q, x) > 0.5), r = same && L.guessed(scene, x, same.w, job.over, job.fix);
     if (r) return r;
   }
   return null;
@@ -135,12 +137,16 @@ function finish() {
   const heard = words(JSON.parse(job.ear.rec.FinalResult()).result), top = Math.max(...heard.filter(x => x.w[0] !== '[').map(L.voice)), { id, how, shown } = job;
   const list = heard.filter(x => how === 'imiona' || L.voice(x) > top - L.RULE.DEEP).map(x => x.w);                      // ciche słowa z tła nie dorzucają punktów
   const scene = { heard, past: job.past, levels: between(job.from, clock), start: job.from, end: clock };
-  const r = how === 'sam' ? L.overhear(scene, job.over) || relisten(scene) : read(list);
+  const r = how === 'sam' ? L.overhear(scene, job.over, job.fix) || relisten(scene) : read(list);
   job.past = r ? [] : strangers(heard) || job.past;
   Object.assign(job, FRESH, { before: job.before.slice(job.before.length - Math.min(PRE, Math.round(job.quiet * 10))) });
-  if (r) post('wynik', { id, r, tekst: known(list).join(' ') });
-  else if (how === 'sam' && known(list).length >= list.length / 2 && L.alone(known(list), job.over)) post('może', { id });      // coś jak wynik, ale w gwarze
-  else if (shown || how !== 'sam' && known(list).length) post('nic', { id });
+  const said = known(list), like = !r && how === 'sam' && said.length >= list.length / 2 && (L.alone(said.filter(w => w !== 'nie'), job.over) || L.alone(said, job.over)), mending = !!job.fix && scene.start <= job.fix.until;
+  /* Poprawka nie wyszła, a ekran prosi o powtórkę, więc jest na nią czas. Bez pytania tylko raz, żeby „nie” z rozmowy nie poprawiało wyniku w nieskończoność. */
+  const dalej = !r && mending && (how === 'pytanie' ? said.length > 0 : !!like && !job.fix.again);
+  if (dalej) Object.assign(job.fix, { again: true, until: clock + L.RULE.MEND });
+  if (r) post('wynik', { id, r, tekst: said.join(' ') });
+  else if (like) post('może', { id, nie: said.includes('nie'), popraw: mending, dalej, pts: like.pts });      // coś jak wynik, ale w gwarze
+  else if (shown || how !== 'sam' && said.length) post('nic', { id, dalej });
 }
 
 /* Ostatnie słowa wyniku z tego, co padło, także wtedy, gdy potem słychać już coś innego. */
@@ -182,6 +188,7 @@ function hear(x) {
   } else if (!job.awake) job.before = job.before.slice(-PRE);
   if (!job.awake) {
     if (!loud) return;
+    if (job.fix && job.before.length < PRE) feed(stillness());
     Object.assign(job, { awake: true, behind: nearer ? behind : -99, gate: 1, fed: job.ear.fed, from: clock - seconds(job.before), tape: job.before.slice() });
     job.before.forEach(q => feed(q));
   } else { feed(x); job.tape.push(x); }
@@ -191,7 +198,8 @@ function hear(x) {
   const list = JSON.parse(job.ear.rec.PartialResult()).partial.split(' ').filter(Boolean), long = clock - job.from;
   if (!list.length) { if (job.quiet >= 1 || long > 12) finish(); return; }
   const r = read(job.how === 'sam' ? lastRun(list) : list), sign = r ? JSON.stringify(r) : '', live = job.how !== 'sam' || L.alone(list, job.over) ? sign : '';
-  const need = job.how === 'imiona' ? 1.3 : L.patience(r) / 1000;
+  const thinking = job.how === 'pytanie' && job.fix && job.from <= job.fix.until && list[list.length - 1] === 'nie';      // „nie…” i chwila liczenia rzutek od nowa
+  const need = job.how === 'imiona' ? 1.3 : thinking ? L.RULE.THINK : L.patience(r) / 1000;
   if (sign !== job.sign) {
     job.sign = sign;
     job.since = clock;
@@ -200,7 +208,7 @@ function hear(x) {
   }
   if (live !== job.shown && live === job.live) { job.shown = live; post('słyszę', { id: job.id, r: live ? r : null, tekst: known(list).join(' ') }); }   // dopiero gdy się powtórzy, żeby ekran nie migał
   job.live = live;
-  if (job.quiet >= need || (r ? clock - job.since >= need + 1 : long > 10 && job.quiet >= 0.2) || long > 20 || job.how === 'sam' && job.quiet < 0.3 && L.passed(list, job.over)) finish();
+  if (job.quiet >= need || (r ? clock - job.since >= need + 1 : long > 10 && job.quiet >= 0.2) || long > 20 || job.how === 'sam' && job.quiet < 0.3 && L.passed(list, job.over, job.fix)) finish();
 }
 
 /* Zestaw głośnomówiący daje czasem 8 kHz, a silnik poniżej 16 kHz nic nie słyszy. */
@@ -212,7 +220,7 @@ function sound({ x, rate, kiedy }) {
     x = y;
     rate = 16000;
   }
-  if (rate !== rateNow) { rateNow = rate; if (job) listen({ id: job.id, jak: job.how, koniec: job.over }); }
+  if (rate !== rateNow) { rateNow = rate; if (job) listen({ id: job.id, jak: job.how, koniec: job.over, popraw: job.fix && { pts: job.fix.pts, zaraz: job.fix.early, dawno: job.fix.late, przez: job.fix.until - clock } }); }
   hear(x);
 }
 

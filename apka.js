@@ -36,7 +36,7 @@ function load(hot) {
 
 /* U: to, co widać teraz. `flow` rośnie przy każdej nowej akcji, a kroki starej akcji same się urywają.
    `asked`: ktoś pacnął albo telefon zapytał, więc następne słowa są do niego. `touch`: słuch dopiero się pobiera, na razie gramy palcem. */
-const U = { view: 'setup', phase: 'idle', turn: null, count: 0, live: null, said: '', note: '', aim: null, asked: false, touch: false, deaf: false, naming: false, names: '', namesNote: '' };
+const U = { view: 'setup', phase: 'idle', turn: null, fixed: false, count: 0, live: null, said: '', note: '', aim: null, asked: false, touch: false, deaf: false, naming: false, names: '', namesNote: '' };
 let flow = 0;
 
 const name = p => S.players[p].name.trim() || COLORS[S.players[p].c][0];
@@ -45,6 +45,19 @@ const freeColor = () => COLORS.findIndex((_, c) => !S.players.some(p => p.c === 
 const voiceWanted = () => HEARS && S.mode === 'voice' && !U.deaf;
 const byVoice = () => voiceWanted() && !U.touch;
 const over = () => L.winner(S.game) >= 0;
+/* Tuż po odczytaniu wystarczy „nie, dwadzieścia osiem”, żeby poprawić zapisany wynik, bo nikt następny nie zdążył jeszcze rzucić.
+   `turn`: ta kolejka, `until`: do kiedy, liczone od chwili, w której telefon znów słucha. Pacnięcie daje ten czas od nowa.
+   `early`: wynik padł zaraz po poprzednim, więc to może być poprawka, której początek zagłuszył telefon.
+   `heard`: kiedy telefon zaczął po nim słuchać. Po dwunastu sekundach następna osoba mogła już rzucić. */
+let fresh = null, mends = 0;
+const last = (k = 1) => S.game.turns[S.game.turns.length - k];
+const mendable = () => !!fresh && !!S.game && last() === fresh.turn, mending = () => mendable() && performance.now() < fresh.until;
+const soon = () => mendable() && performance.now() - fresh.heard < L.RULE.MEND * 1000;
+function mendOn() {
+  fresh.heard = fresh.heard || performance.now();
+  fresh.until = performance.now() + L.RULE.MEND * 1000;
+  setTimeout(draw, L.RULE.MEND * 1000 + 50);      // potem znika podpowiedź
+}
 
 /* ---------- Rysowanie ---------- */
 
@@ -229,7 +242,7 @@ function drawSetup() {
 /* Zwraca kolor, którym przeglądarka ma zabarwić swój pasek. */
 function drawGame() {
   const g = S.game, box = $('game'), done = over() && U.phase !== 'tally';
-  const p = U.phase === 'tally' ? U.turn.p : done ? L.winner(g) : L.who(g);
+  const p = U.phase === 'tally' ? U.turn.p : U.live && ['fix', 'undo'].includes(U.live.kind) && last(U.live.move ? 2 : 1) ? last(U.live.move ? 2 : 1).p : done ? L.winner(g) : L.who(g);
   const voice = byVoice() || done;
   const dark = U.phase === 'listen' || !!U.aim;
   box.dataset.phase = U.phase;
@@ -252,15 +265,15 @@ function drawGame() {
     const aims = U.phase === 'idle' && !done ? L.finish(L.left(g, p)) : [];
     $('hits').querySelector('.wbite').innerHTML = aims.length ? aimsOn(aims, color(p), SHOWN) : hitsOn(on, color(shown ? shown.p : p), !!(shown || heard || {}).darts, SHOWN);
     const how = shown ? howCame(shown) : '';
-    $('how').textContent = !shown ? (mic.busy && !mic.allowed ? 'Głos nie wychodzi z telefonu' : '') : tally ? how : `${name(shown.p)}: ${shown.bust ? 'za dużo' : !shown.pts ? 'pudło' : !how ? shown.pts : shown.darts ? how + (shown.darts.length > 1 ? ' = ' + shown.pts : '') : `${shown.pts}, ${how}`}`;
+    $('how').textContent = !shown ? (mic.busy && !mic.allowed ? 'Głos nie wychodzi z telefonu' : '') : tally ? (U.fixed ? 'Poprawione' : how) : `${name(shown.p)}: ${shown.bust ? 'za dużo' : !shown.pts ? 'pudło' : !how ? shown.pts : shown.darts ? how + (shown.darts.length > 1 ? ' = ' + shown.pts : '') : `${shown.pts}, ${how}`}`;
     if (tally && U.turn.pts) $('hint').innerHTML = wireTag('−' + U.turn.pts);
     else {
       const text = tally ? (U.turn.bust ? 'Za dużo' : 'Pudło')
         : heard && heard.darts ? listed(heard.darts) + (heard.darts.length < 3 ? ' + …' : '')
         : heard && U.said ? `„${U.said}”`
-        : U.note || (!ear.ready || mic.tries ? loading() : aims.length ? aimText(aims) : !listening() ? loading()
+        : U.note || (done && !voiceWanted() ? 'Pacnij, żeby zagrać jeszcze raz' : !ear.ready || mic.tries ? loading() : aims.length ? aimText(aims) : !listening() ? loading()
         : U.phase === 'listen' ? (done ? 'Powiedz „dawaj”' : 'Mów, np. „trójka, szóstka, dziewiątka”')
-        : done ? 'Pacnij albo powiedz „rewanż”' : 'Powiedz, ile wpadło');
+        : done ? 'Pacnij albo powiedz „rewanż”' : mending() ? 'Źle? Powiedz „nie” i wynik' : 'Powiedz, ile wpadło');
       $('hint').replaceChildren(...(listening() ? [micIcon] : []), text);
     }
   } else {
@@ -356,6 +369,7 @@ function buzz() {
 
 const ear = { worker: null, ready: false, percent: null, node: null, job: 0, key: '' };         // `percent`: ile już pobrane, gdy pobiera się pierwszy raz
 const mic = { stream: null, source: null, run: 0, busy: false, asking: false, allowed: false, alive: false, since: 0, real: 0, tries: 0, timer: 0, watch: 0 };
+const DEAD = 'Nic nie słyszę. Pacnij w ekran.';
 let sound = null, waited = 0;                      // `waited`: ile sekund telefon już słucha i nikt nic nie mówi
 const micIcon = document.createRange().createContextualFragment(`<svg class="mic" viewBox="0 0 24 30" aria-hidden="true">
   <rect class="glos" x="7" y="2" width="10" height="16" rx="5"/><rect x="7" y="2" width="10" height="16" rx="5"/><path d="M2.5 13C2.5 26 21.5 26 21.5 13M12 23V28"/></svg>`).firstChild;
@@ -371,11 +385,14 @@ function tune() {
     mic.timer = 0;
     if (mic.stream || mic.busy && !mic.asking) closeMic();
   } else if (!mic.stream && !mic.busy && !mic.timer) mic.timer = setTimeout(openMic, SHUT ? 150 : 0);       // iPhone jeszcze sprząta po mówieniu
-  const how = !mic.stream || !open || talking || U.phase === 'tally' ? '' : U.naming ? 'imiona' : U.asked ? 'pytanie' : 'sam', key = how && `${how} ${U.view === 'game' && over()}`;
+  const how = !mic.stream || !open || talking || U.phase === 'tally' ? '' : U.naming ? 'imiona' : U.asked ? 'pytanie' : 'sam', key = how && `${how} ${U.view === 'game' && over()} ${U.view === 'game' && mendable() ? fresh.nr : 0}`;
   if (key === ear.key) return;
   ear.key = key;
   waited = 0;
-  ear.worker.postMessage({ co: 'słuchaj', id: ++ear.job, jak: how, koniec: U.view === 'game' && over() });
+  if (U.live) Object.assign(U, { live: null, said: '', phase: U.asked ? 'listen' : 'idle' });            // urwane w pół słowa, np. gdy padł mikrofon
+  const fix = !!how && U.view === 'game' && mendable();
+  if (fix && !fresh.until) mendOn();
+  ear.worker.postMessage({ co: 'słuchaj', id: ++ear.job, jak: how, koniec: U.view === 'game' && over(), popraw: fix ? { pts: fresh.said, zaraz: fresh.early, dawno: performance.now() - fresh.heard > (L.RULE.MEND + L.RULE.THINK) * 1000, przez: (fresh.until - performance.now()) / 1000 } : null });
 }
 
 /* Na iPhonie bez echoCancellation telefon mówi potem do ucha zamiast na głos (bugs.webkit.org/show_bug.cgi?id=326286),
@@ -451,7 +468,7 @@ function checkMic() {
 function micAgain() {
   mic.tries++;
   mic.timer = setTimeout(openMic, Math.min(8000, 250 * 2 ** mic.tries));
-  if (mic.tries === 3 && U.view === 'game') U.note = 'Nic nie słyszę. Pacnij w ekran.';
+  if (mic.tries === 3 && U.view === 'game') U.note = DEAD;
   draw();
 }
 /* Przeglądarka puszcza dźwięk i mowę dopiero po dotknięciu ekranu, a na iPhonie pierwsze słowo musi paść w jego trakcie. */
@@ -502,12 +519,16 @@ function onEar(m) {
   if (m.id !== ear.job) return;                    // spóźnione, już nie o to chodzi
   waited = 0;
   if (U.naming) return onNames(m);
+  if (m.dalej && mendable()) mendOn();             // poprawka nie wyszła, ekran prosi o powtórkę, więc jest na nią czas
   if (m.co === 'wynik') return act(m.r);
   if (m.co === 'słyszę') Object.assign(U, { live: m.r, said: m.tekst, note: '', phase: m.r || U.asked ? 'listen' : 'idle' });
   else if (U.asked) { Object.assign(U, { live: null, said: '', note: 'Nie złapałem, powtórz' }); buzz(); }
   else {
     Object.assign(U, { live: null, said: '', phase: 'idle' });
-    if (m.co === 'może') hint(unsure++ ? 'Pacnij w ekran i powtórz' : 'Nie mam pewności, powtórz');
+    if (m.co === 'może') {
+      hint(m.nie && mendable() && m.pts === fresh.said ? `Znowu słyszę ${m.pts}, powtórz` : unsure++ ? 'Pacnij w ekran i powtórz'
+        : m.popraw && mendable() ? 'Poprawiasz? Powiedz samo „nie” i wynik' : m.nie && mendable() ? 'Poprawiasz? Powiedz „cofnij” i wynik' : 'Nie mam pewności, powtórz');
+    }
   }
   draw();
 }
@@ -523,7 +544,7 @@ function pulse({ id, zera, ile }) {
   if (!mic.stream || !id || id !== ear.job) return;
   if (!zera) {
     mic.real = performance.now();
-    if (!mic.alive) { Object.assign(mic, { alive: true, tries: 0 }); draw(); }
+    if (!mic.alive) { if (U.note === DEAD) U.note = ''; Object.assign(mic, { alive: true, tries: 0 }); draw(); }
   }
   micIcon.style.setProperty('--l', ile.toFixed(2));
   if (!(U.asked || U.naming) || (waited += 0.1) < 8) return;
@@ -552,6 +573,8 @@ function ask(auto) {
   flow++;
   hush();
   waited = 0;
+  if (!auto && mendable()) mendOn();
+  if (auto && mendable()) Object.assign(fresh, { until: Math.min(fresh.until || Infinity, performance.now()), heard: fresh.heard || performance.now() });      // „nie, za pięć minut” to odpowiedź na „jeszcze raz?”
   Object.assign(U, { phase: 'listen', asked: true, note: '', live: null, said: '' });
   draw();
   if (navigator.vibrate) navigator.vibrate(30);
@@ -561,11 +584,11 @@ function ask(auto) {
 function act(r) {
   U.asked = false;
   unsure = 0;
-  const turn = () => L.play(S.game, r.pts, r.darts && { darts: r.darts, cut: r.darts.length < 3 });
-  if (r.kind === 'score') commit(turn());
+  const turn = p => L.play(S.game, r.pts, r.darts && { darts: r.darts, cut: r.darts.length < 3 }, p), early = soon(), mine = S.game.turns.length > (r.move ? 1 : 0) ? last(r.move ? 2 : 1).p : undefined;
+  if (r.kind === 'score') commit(turn(), { early });
   else if (r.kind === 'bust') commit(L.play(S.game, 0, { bust: true }));
   else if (r.kind === 'again') again();
-  else if (r.kind === 'undo') { back(r.pts !== null); if (r.pts !== null && !over()) commit(turn()); }
+  else if (r.kind === 'undo' || r.kind === 'fix') { if (r.move) back(true); back(r.pts !== null); if (r.pts !== null && !over()) commit(turn(mine), { fixed: true }); }
   else { idle(); speak(turnCall()); }
 }
 
@@ -577,12 +600,13 @@ const turnCall = () => { const p = L.who(S.game), rest = L.left(S.game, p); retu
 
 /* Kolejka zapisana: licznik schodzi, telefon czyta wynik, ekran zmienia kolor na następną osobę.
    Gdy telefon mówi, to nie słucha, dlatego mówi krótko i jednym zdaniem: ile zapisał i kto rzuca. */
-async function commit(t) {
-  const my = ++flow, g = S.game, p = L.who(g), rest = L.left(g, p);
+async function commit(t, { fixed = false, early = false } = {}) {
+  const my = ++flow, g = S.game, p = L.who(g), rest = L.left(g, p), what = t.bust ? 'Za dużo.' : t.pts ? `${t.pts}${t.pts === 180 ? '!' : '.'}` : 'Pudło.';
+  fresh = byVoice() ? { turn: last(), said: t.said === undefined ? t.pts : t.said, until: 0, heard: 0, early, nr: ++mends } : null;
   if (t.won) S.players[t.p].wins++;
   save();
   hush();
-  Object.assign(U, { phase: 'tally', turn: t, count: t.before, note: '', live: null, said: '', aim: null });
+  Object.assign(U, { phase: 'tally', turn: t, fixed, count: t.before, note: '', live: null, said: '', aim: null });
   const from = performance.now(), roll = now => {
     if (my !== flow || U.phase !== 'tally') return;
     const k = Math.min(1, Math.max(0, now - from - 250) / 600);
@@ -593,19 +617,21 @@ async function commit(t) {
   draw();
   if (t.pts) requestAnimationFrame(roll);
   const said = speak(t.won ? `Koniec! Wygrywa ${name(t.p)}.`
-    : (t.bust ? 'Za dużo. ' : t.pts ? `${t.pts}${t.pts === 180 ? '!' : '.'} ` : 'Pudło. ') + (g.n > 1 ? `Rzuca ${name(p)}${rest <= 60 ? `, brakuje ${rest}` : ''}.` : `Zostaje ${rest}.`) + aimCall(rest));
+    : (fixed ? `Poprawione, ${what.toLowerCase()} ` : what + ' ') + (g.n > 1 ? `Rzuca ${name(p)}${rest <= 60 ? `, brakuje ${rest}` : ''}.` : `Zostaje ${rest}.`) + aimCall(rest));
   await wait(byVoice() ? 1500 : 1100);
   if (my !== flow) return;
   U.phase = 'idle';
   wash(draw);
   if (!t.won) return;
   await said;
-  await wait(2000);
+  await wait(5000);                                // tyle ma ktoś, kto zaraz powie „nie, dwadzieścia”
+  while (my === flow && U.phase !== 'idle') await wait(500);
   if (my === flow && cam.near && byVoice()) ask(true);
 }
 
 function back(silent) {
   const g = S.game, won = L.winner(g);
+  fresh = null;
   if (L.undo(g)) { if (won >= 0) S.players[won].wins--; }
   else if (S.prev && S.prev.n === g.n) { S.game = S.prev; S.prev = null; }
   else return idle();
@@ -622,7 +648,7 @@ function again() {
   S.game = L.newGame(S.target, S.players.length, S.game.first + 1);
   save();
   flow++;
-  Object.assign(U, { phase: 'idle', note: '', live: null, said: '' });
+  Object.assign(U, { phase: 'idle', asked: false, note: '', live: null, said: '' });
   wash(draw);
   speak(`Gramy od ${S.target}. Zaczyna ${name(L.who(S.game))}.`);
 }

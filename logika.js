@@ -17,10 +17,11 @@
 
   const winner = g => (g.turns.length && left(g, lastTurn(g).p) === 0 ? lastTurn(g).p : -1);
 
-  /* Zapisuje całą kolejkę. Za dużo punktów = kolejka się nie liczy. */
-  function play(g, pts, extra) {
-    const p = who(g), before = left(g, p), bust = pts > before;
-    const turn = Object.assign({ p, pts: bust ? 0 : pts, bust }, extra);
+  /* Zapisuje całą kolejkę. Za dużo punktów = kolejka się nie liczy, ale zostaje, ile ktoś podał (`said`).
+     `p`: czyja, gdy to poprawka, bo między kolejkami mógł ktoś dojść do gry. */
+  function play(g, pts, extra, p = who(g)) {
+    const before = left(g, p), bust = pts > before;
+    const turn = Object.assign({ p, pts: bust ? 0 : pts, bust, said: pts }, extra);
     g.turns.push(turn);
     g.darts = [];
     return Object.assign({ before, after: before - turn.pts, won: before === turn.pts }, turn);
@@ -234,34 +235,74 @@
     return REACH.has(pts) ? { pts, darts: d, whole, alien } : null;
   }
 
+  /* „Nie, dwadzieścia osiem” po odczytaniu wyniku: poprawka tego, co telefon zapisał ostatnio (`was`). `at`: które słowo to „nie”.
+     `sure`: padł też zapisany wynik („nie trzydzieści sześć, tylko dwadzieścia osiem”), więc na pewno o niego chodzi. Małe liczby padają w rozmowach za często.
+     `odd`: tak mówi się raczej o czym innym, więc liczy się tylko wtedy, gdy ktoś pacnął i mówi do telefonu: jęk nad rzutką („nie, jedynka!”),
+     żart („nie, sto osiemdziesiąt”) albo „dwadzieścia osiem, nie trzydzieści sześć”, co brzmi też jak pytanie z odpowiedzią.
+     `move`: wynik jest dobry, ale ma go następna osoba, bo „nie” zagłuszył telefon. Poznajemy po tym, że padł zaraz po poprzednim (`early`).
+     Inna liczba przed „nie” to odpowiedź na czyjeś pytanie, a obce słowa po wyniku to rozmowa („nie, trzydzieści złotych”). */
+  const counts = w => !!WORD[w] && !['fill', 'fix', 'undo', 'bust'].some(k => WORD[w][k]), foreign = w => w[0] === '[';
+  /* Trzy rzutki po kolei: „dwadzieścia, pięć, jeden”. Początek brzmi jak zapisane dwadzieścia pięć, a to są dwie z trzech rzutek. */
+  const listing = words => { const said = words.filter(w => WORD[w] && ['n', 'one', 'many'].some(k => WORD[w][k] !== undefined)), r = said.length === 3 && !said.some(w => WORD[w].n > 20) && !words.some(foreign) && read(words); return !!r && !!r.darts && r.darts.length === 3; };
+  /* Dwie duże liczby, w tym zapisana: „dwadzieścia osiem, [a nie] trzydzieści sześć”. To nie są dwie rzutki do zsumowania. */
+  const both = (words, was) => { const all = was > 20 && items(words); return !!all && all.out.length > 1 && all.out.some(x => x.n === was) && !listing(words); };
+  /* „Trzy dwudziestki”, „sześć dych”, „dwie podwójne szóstki”: ta liczba mówi, ile ich było, więc nie jest zapisanym wynikiem. */
+  const howMany = ([next, after]) => !!WORD[next] && (['many', 'tens', 'times'].some(k => WORD[next][k] !== undefined) || !!WORD[next].m && !!WORD[after] && WORD[after].many !== undefined);
+  function mend(words, was, early) {
+    let at = words.length, from = 0;
+    do at = words.lastIndexOf('nie', at - 1); while (at > 0 && !words.slice(at + 1).some(counts));
+    const before = words.slice(0, Math.max(0, at)).filter(counts), after = words.slice(at + 1), first = after.findIndex(counts), end = after.map(counts).lastIndexOf(true) + 1;
+    if (at < 0 || first < 0 || after.slice(end).some(foreign) || words.some(w => !WORD[w] && COMMANDS.includes(w))) return null;      // „nie, zostało mi osiemdziesiąt” to rozmowa
+    const core = after.slice(first, end), value = list => (list.some(foreign) ? null : read(list)), asked = value(before);
+    for (let i = 1; i < core.length && !from && !listing(core); i++) {                                     // „trzydzieści sześć, [tylko] dwadzieścia osiem”: skąd zaczyna się nowy wynik
+      const x = foreign(core[i]) ? null : value(core.slice(0, i).filter((w, j) => !foreign(w) || core.slice(j, i).some(counts)));
+      const rest = x && x.pts === was && !(x.darts && x.darts[1]) && !howMany(core.slice(i)) && items(core.slice(i));
+      if (rest && (foreign(core[i - 1]) || phrase(core, 0).length <= i && (was > 20 || rest.out.length === 1))) from = i;
+    }
+    const part = core.slice(from), half = part.slice(0, part.length / 2), again = half.join() === part.slice(half.length).join() && half.every(w => WORD[w] && WORD[w].n !== undefined);
+    const r = value(again ? half : part), sure = was > 20, fix = (x, more) => Object.assign({ kind: 'fix', pts: x.pts, darts: x.darts, whole: x.whole, alien: 0, at }, more);
+    if (!r) return null;                                                                 // `again`: „nie, siedem, siedem!”, ktoś powtarza dla pewności
+    if (before.length && !(asked && (asked.pts === was || asked.pts === r.pts))) return asked && r.pts === was && !from ? fix(asked, { sure, odd: true }) : null;
+    if (r.pts === was) return early ? fix(r, { sure, move: true }) : null;
+    if (from || asked && asked.pts === was) return fix(r, { sure });
+    if (both(core, was)) return null;
+    return fix(r, { odd: r.pts === 180 || !!r.darts && core.length === 1 && r.pts > 0 || !core.some(w => counts(w) && !WORD[w].soft) });      // „nie, nic” to odpowiedź na „co mówisz?”
+  }
+
   /* Co ktoś miał na myśli: wynik, „cofnij”, „fura”, pytanie o stan albo zgodę na rewanż.
      `whole`: ktoś powiedział wprost, że to cała suma, więc nie ma na co czekać. `alien`: ile słów było nie na temat.
-     `asked`: telefon sam o to pytał, więc na rewanż wystarczy zwykłe „dawaj”. */
-  function understand(said, over, asked) {
-    const words = Array.isArray(said) ? said : said.toLowerCase().match(/[\p{L}[\]]+/gu) || [], text = words.join(' ');
-    const has = what => words.some(w => WORD[w] && WORD[w][what]);
+     `asked`: telefon sam o to pytał, więc na rewanż wystarczy zwykłe „dawaj”. `fix`: co zapisał ostatnio, `open`, czy samo „nie” jeszcze to poprawia,
+     i `late`: minęło tyle czasu, że następna osoba zdążyła rzucić, więc „no nie, tylko dwadzieścia sześć” to jej jęk, a nie poprawka. */
+  function understand(said, over, asked, fix) {
+    const all = (Array.isArray(said) ? said.join(' ') : said.toLowerCase()).replace('nie jest źle', ''), words = all.match(/[\p{L}[\]]+/gu) || [], text = words.join(' ');
+    const has = what => words.some(w => WORD[w] && WORD[w][what]), unknown = words.filter(w => !WORD[w]).length;
     if (has('undo')) {
-      const r = over ? null : read(words.filter(w => !(WORD[w] && WORD[w].undo)));
-      return { kind: 'undo', pts: r ? r.pts : null, darts: r ? r.darts : null, alien: r ? r.alien : words.filter(w => !WORD[w]).length };
+      const part = (...at) => (over ? null : read(words.slice(...at).filter(w => !(WORD[w] && WORD[w].undo)))), cut = words.map(w => !!WORD[w] && !!WORD[w].undo).lastIndexOf(true);
+      const before = part(0, cut), after = part(cut), same = !!before && !!fix && before.pts === fix.pts, r = after || (same ? null : before);
+      const more = { pts: r ? r.pts : null, darts: r ? r.darts : null, alien: Math.max(r ? r.alien : 0, unknown) };
+      return before && after && !same ? Object.assign({ kind: 'score', whole: after.whole }, more) : Object.assign({ kind: 'undo' }, more);      // „trzy, sześć… źle, trzy, siedem, dziewięć”: ktoś poprawia sam siebie
     }
+    const m = fix && mend(asked ? words.filter(w => !foreign(w)) : words, fix.pts, fix.early);
+    const moan = !!m && !!fix.late && (words.some(foreign) || words[words.lastIndexOf('nie') - 1] === 'no');
+    if (m && (m.sure || fix.open && !moan) && (asked || !m.odd)) return m;
     const spare = words.filter(w => !WORD[w] && !COMMANDS.includes(w)).length;
     if (over) return AGAIN.test(text) || asked && !words.includes('nie') && (words.includes('dawaj') || words.includes('dobra')) ? { kind: 'again', alien: spare } : null;
     if (STATUS.test(text)) return { kind: 'status', alien: spare };
     if (has('bust')) return { kind: 'bust', alien: spare };
     const r = read(words);
-    return r && Object.assign({ kind: 'score' }, r);
+    return r && !(fix && r.pts === fix.pts && words.includes('nie')) ? Object.assign({ kind: 'score' }, r) : null;      // „nie trzydzieści sześć!” to nie wynik następnej osoby
   }
 
   /* Ile ciszy znaczy „skończyłem”, w ms. Trzy rzutki to komplet, ale po jednej czy dwóch ktoś może jeszcze szukać następnej.
      Kto nie chce czekać, mówi „dwadzieścia punktów” albo pacnie. */
-  const more = r => !!r && r.kind === 'score' && !r.whole && (r.darts ? r.darts.length < 3 : r.pts > 0 && r.pts <= 20 || r.pts === 25);
+  const more = r => !!r && scored(r) && !r.whole && (r.darts ? r.darts.length < 3 : r.pts > 0 && r.pts <= 20 || r.pts === 25);
   const patience = r => (!r ? 1500 : more(r) ? 2600 : 1000);
 
   /* Telefonu nikt nie pytał, więc słyszy wszystko, co się dzieje w pokoju. Wynik poznaje po tym, że ktoś powiedział go osobno: chwila ciszy,
      same słowa wyniku, chwila ciszy. Trzy rzutki po kolei („trzy, sześć, dziewięć”) w rozmowach prawie się nie zdarzają, więc im wystarcza krótki
      oddech, nawet w środku cudzej gadaniny. Dwóm nie: obok mogła być trzecia, tylko przekręcona. Głosy wyraźnie cichsze od mówiącego to tło: ani nie przeszkadzają, ani nic nie dorzucają.
      Słowa mają postać { w, from, to, sure, loud }: sekundy, pewność 0–1 i głośność w dB. `levels`: głośność co 0,02 s od chwili `start`. */
-  const RULE = { PAUSE: 0.9, BREATH: 0.15, HOLD: 2.7, FAR: 8, DEEP: 12, GAP: 0.35, SURE: 0.6, SOFT: 0.9, KIN: 0.4, EVEN: 0.9, FAINT: 0.3 };
+  const RULE = { MEND: 8, THINK: 4, EARLY: 2, ASIDE: 0.7, EXTRA: 1, PAUSE: 0.9, BREATH: 0.15, HOLD: 2.7, FAR: 8, DEEP: 12, GAP: 0.35, SURE: 0.6, SOFT: 0.9, KIN: 0.4, EVEN: 0.9, FAINT: 0.3 };
   /* „Sto”, „kto”, „sześć” i „trzy” to prawie sam szelest, więc nawet powiedziane normalnie są cichsze od innych słów. O tyle dB. */
   const HUSHED = { sto: 9, kto: 9, sześć: 5, trzy: 5 }, voice = x => x.loud + (HUSHED[x.w] || 0);
   /* „Pudło” i „pudła”, „sto” i „stówa”: silnik dzieli pewność między podobne słowa, które znaczą to samo, więc wystarcza mniejsza. */
@@ -282,22 +323,23 @@
     return out;
   }
   /* Słowa powiedziane osobno: czy to wynik albo polecenie. Same zwyczajne („nic”, „no dobra”) nie wystarczą. */
-  function alone(words, over) {
-    const r = understand(words, over);
+  function alone(words, over, fix) {
+    const r = understand(words, over, false, fix);
     return r && !r.alien && words.some(w => !is(w, 'soft') && !is(w, 'fill') && !is(w, 'fix')) && words.filter(w => is(w, 'fill')).length <= 3 ? r : null;
   }
-  const listed = r => r.kind === 'score' && !!r.darts && r.darts.length > 1, big = r => r.kind === 'score' && r.pts > 20;
+  const scored = r => r.kind === 'score' || r.kind === 'fix', listed = r => scored(r) && !!r.darts && r.darts.length > 1, big = r => scored(r) && r.pts > 20;
   const own = x => isWord(x.w) && (x.guess || x.sure >= enough(x.w));
   /* Przy muzyce silnik waha się między „pięć” a „więc” albo „sześć” a „cześć”. Które słowa warto przesłuchać jeszcze raz: niepewne, obok pewnej liczby. */
   const doubts = heard => heard.filter((x, i) => (isWord(x.w) ? !own(x) && x.sure >= RULE.FAINT : x.sure < RULE.EVEN)
     && [heard[i - 1], heard[i + 1]].some(q => q && q.sure >= RULE.SOFT && is(q.w, 'n') && Math.max(q.from - x.to, x.from - q.to) < RULE.HOLD));
   /* `guess`: czym to słowo okazało się za drugim razem. Zgadywać wolno jedno, liczbę, w wyniku poza tym pewnym i powiedzianym osobno. */
-  function guessed(scene, x, guess, over) {
+  function guessed(scene, x, guess, over, fix) {
     if (!WORD[guess] || !(WORD[guess].n > 0)) return null;
-    return overhear(Object.assign({}, scene, { heard: scene.heard.map(q => (q === x ? Object.assign({}, x, { w: guess, guess: true }) : q)) }), over);
+    return overhear(Object.assign({}, scene, { heard: scene.heard.map(q => (q === x ? Object.assign({}, x, { w: guess, guess: true }) : q)) }), over, fix);
   }
 
-  function overhear({ heard, past, levels, start, end }, over) {
+  /* `fix`: { pts, early, until }, czyli co telefon zapisał ostatnio i do kiedy samo „nie” to poprawia. */
+  function overhear({ heard, past, levels, start, end }, over, fix) {
     let found = null;
     for (let i = 0; i < heard.length; i++) {
       if (!own(heard[i]) || heard[i].w === 'nie') continue;
@@ -313,7 +355,7 @@
        już przy FAR, chyba że styka się z wynikiem: wtedy to może być przekręcona rzutka. */
     function around(seed, loud) {
       const near = [...past, ...gaps(heard, levels, start, end, loud)], runs = [];
-      const quiet = (x, i) => (own(x) ? voice(x) <= voice(seed) - RULE.DEEP
+      const quiet = (x, i) => (own(x) || fix && x.said === 'nie' ? voice(x) <= voice(seed) - RULE.DEEP
         : x.loud <= loud - ([near[i - 1], near[i + 1]].some(q => q && own(q) && Math.max(q.from - x.to, x.from - q.to) < RULE.BREATH && voice(q) > voice(seed) - RULE.DEEP) ? RULE.DEEP : RULE.FAR));
       near.forEach((x, i) => {
         if (quiet(x, i)) return;
@@ -321,20 +363,52 @@
         if (own(x) && u && u.own && x.from - u.to < RULE.HOLD) { u.words.push(x); u.to = x.to; }
         else runs.push({ own: own(x) && x.w !== 'nie', words: [x], from: x.from, to: x.to });       // „nie” na początku to cudza rozmowa albo zagłuszone „pięć”
       });
-      const i = runs.findIndex(u => u.words.includes(seed)), run = runs[i], prev = runs[i - 1], next = runs[i + 1], r = alone(run.words.map(x => x.w), over);
-      if (!r || run.words.some(x => x.guess) && !(run.words.every(x => x.guess || x.sure >= RULE.SOFT) && (listed(r) || big(r)))) return null;
+      const i = runs.findIndex(u => u.words.includes(seed)), run = runs[i], prev = runs[i - 1], next = runs[i + 1], m = fix ? mended(runs, i) : undefined;
+      if (m !== undefined) return m;
+      const r = alone(run.words.map(x => x.w), over, fix);
+      if (!r || fix && r.kind === 'score' && run.from < fix.until + RULE.THINK && both(run.words.map(x => x.w), fix.pts)) return null;
+      if (run.words.some(x => x.guess) && !(run.words.every(x => x.guess || x.sure >= RULE.SOFT) && (listed(r) || big(r)))) return null;
       const need = listed(r) && r.darts.length === 3 && run.words.every(x => x.sure >= RULE.SOFT) ? RULE.BREATH : RULE.PAUSE;
       return (!prev || run.from - prev.to >= need) && (!next || next.from - run.to >= need && (listed(r) || big(r))) ? r : null;
     }
+
+    /* Czy wypowiedź wokół runs[i] poprawia zapisany wynik. undefined: nie, to zwykły wynik. null: „nie” padło, ale to rozmowa albo nie wiadomo,
+       co poprawić, i wtedy liczba nie należy się też następnej osobie. Po „nie” wolno się zastanowić (THINK), bo ktoś liczy rzutki od nowa.
+       Jedna mała liczba bywa jękiem albo odpowiedzią na pytanie, więc musi paść szybciej (o EARLY) i bez niczego obok.
+       Przy większej wolno wtrącić coś krótkiego przed „nie” (ASIDE) i po nim (EXTRA): „ej, nie, kurwa, czterdzieści jeden”. */
+    function mended(runs, i) {
+      const word = x => { const w = x.said || (own(x) ? x.w : ''); return isWord(w) ? w : '[obce]'; };
+      let a = i, b = i;
+      while (a && runs[a].from - runs[a - 1].to < (runs[a - 1].words.some(x => foreign(word(x))) ? RULE.PAUSE : RULE.THINK)) a--;
+      while (runs[b + 1] && runs[b + 1].from - runs[b].to < RULE.PAUSE) b++;
+      let heard = runs.slice(a, b + 1).flatMap(u => u.words), said = heard.map(word), first = said.indexOf('nie');
+      if (first < 0) return said.some(counts) && runs[a].from < fix.until + RULE.THINK && runs.slice(0, a).some(u => u.words.some(x => word(x) === 'nie')) ? null : undefined;
+      const now = heard.findIndex(x => x.said === undefined && !x.cut), old = said.slice(0, now), last = said.slice(now);        // co padło teraz, a co we wcześniejszej, nieudanej próbie
+      const order = last.some(counts) ? null : alone(last.filter(w => w !== 'nie'), over);
+      if (order && ['undo', 'again', 'status'].includes(order.kind)) return order;                 // „nie, cofnij”, „no nie! rewanż!”
+      let r = mend(said, fix.pts, fix.early);
+      if (!r && now > 0 && old.some(counts) && (old.includes('nie') || heard[0].cut)) {              // „nie, dwadzieścia [szum]… nie, dwadzieścia osiem”: liczy się ostatnia próba
+        [heard, said, first] = [heard.slice(now), last, last.indexOf('nie')];
+        if (first < 0) return null;
+        r = mend(said, fix.pts, fix.early);
+      }
+      const late = heard[first].from - fix.until;
+      if (late > 0 && !(r && r.sure)) return undefined;
+      if (!r || r.odd) return null;
+      const small = !listed(r) && !big(r), aside = (from, to) => heard.slice(from, to).reduce((s, x) => s + (foreign(word(x)) && !x.cut ? x.to - x.from : 0), 0);
+      if (small && (runs[b + 1] || !r.sure && late > -RULE.EARLY)) return null;
+      if (heard.some(x => x.guess) && (small || !heard.every(x => x.guess || !own(x) || x.sure >= RULE.SOFT))) return null;
+      return aside(0, first) <= (over ? 0 : RULE.ASIDE) && aside(r.at) <= (over || small && !r.sure ? 0 : RULE.EXTRA) ? r : null;      // po końcu gry poprawka zabiera komuś wygraną, więc nic obcego
+    }
   }
   /* Na bieżąco, z samych słów: wynik już padł, a teraz ktoś mówi o czymś innym, więc nie ma na co czekać. */
-  function passed(words, over) {
+  function passed(words, over, fix) {
     for (let i = 0, alien = words.filter(w => !isWord(w)).length; alien > 1 && i < words.length; i++) {
       if (!isWord(words[i])) { alien--; continue; }
       let j = i;
       while (isWord(words[j])) j++;
       const r = alien > 1 && alone(words.slice(i, j), over);
-      if (r && (listed(r) || big(r))) return true;
+      if (r && (listed(r) || big(r)) && !(fix && r.pts === fix.pts && words.includes('nie'))) return true;      // „nie trzydzieści sześć, tylko…” to dopiero początek poprawki
       i = j - 1;
     }
     return false;
@@ -394,7 +468,7 @@
     };
   }
 
-  const api = { sum, newGame, who, left, winner, play, addDart, endTurn, undo, dropPlayer, ORDER, fields, likely, finish, chance, REACH, WORDS, NOT_NAME: [...NOT_NAME], understand, more, patience, alone, overhear, doubts, guessed, passed, voice, RULE, nameWords, namesFrom, makeWatcher };
+  const api = { mend, sum, newGame, who, left, winner, play, addDart, endTurn, undo, dropPlayer, ORDER, fields, likely, finish, chance, REACH, WORDS, NOT_NAME: [...NOT_NAME], understand, more, patience, alone, own, overhear, doubts, guessed, passed, voice, RULE, nameWords, namesFrom, makeWatcher };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Logika = api;
 })(typeof self !== 'undefined' ? self : this);
