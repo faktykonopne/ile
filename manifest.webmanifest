@@ -1,13 +1,13 @@
 {
   "name": "Ile? Licznik rzutek",
   "short_name": "Ile?",
-  "description": "Powiedz, ile wpadło. Resztę liczy telefon.",
+  "description": "Powiedz, ile wpadło. Resztę liczy telefon: 501, Cricket, Killer i inne gry w rzutki.",
   "lang": "pl",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#17130e",
-  "theme_color": "#17130e",
+  "background_color": "#0b0b0c",
+  "theme_color": "#0b0b0c",
   "icons": [
     { "src": "ikona-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "ikona-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },

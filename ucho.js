@@ -74,11 +74,14 @@ function earFor(how, rate) {
   return ears.get(key);
 }
 
-let job = null;                                                                        // co teraz robi: { id, how, over, ear, awake, … }
+let job = null, order = null;                                                          // co teraz robi: { id, how, over, ear, awake, … } i co mu kazano
 let rateNow = 48000;
-function listen({ id, jak: how, koniec: over, popraw }) {
+/* `cel`: pole, w które wszyscy teraz celują, `pola`: w tej grze liczą się pola, a nie suma, `zejście`: ile zostało, gdy do końca brakuje jednej podwójnej, `pytanie`: telefon czeka na odpowiedź („double czy fura?”), a nie na wynik. */
+function listen(what) {
+  const { id, jak: how, koniec, popraw, cel, pola, pytanie } = order = what, over = pytanie || koniec;
+  L.aim(cel, pola, what.zejście);
   if (job && job.awake) job.ear.rec.FinalResult();
-  job = how ? Object.assign({ id, how, over, fix: popraw ? { pts: popraw.pts, early: popraw.zaraz, late: popraw.dawno, until: clock + popraw.przez } : null, ear: earFor(how, rateNow), before: [], since: 0, from: 0, fed: 0, behind: -99, gate: 1,
+  job = how ? Object.assign({ id, how, over, fix: popraw ? { pts: popraw.pts, early: popraw.zaraz, late: popraw.dawno, exact: popraw.koniec, single: popraw.bezdabla, darts: popraw.rzutki, goal: popraw.cel, until: clock + popraw.przez } : null, ear: earFor(pytanie ? 'sam' : how, rateNow), last: what.zejście, before: [], since: 0, from: 0, fed: 0, behind: -99, gate: 1,
     past: [{ w: '[obce]', cut: true, from: 0, to: clock - 9, sure: 1, loud: 0 }] }, FRESH, { mid: 2 }) : null;             // `cut`: to, co ktoś mówił, zanim zacząłem słuchać
 }
 
@@ -118,34 +121,44 @@ const FRESH = { awake: false, live: '', shown: '', quiet: 0, sign: '', near: -99
 const seconds = chunks => chunks.reduce((s, x) => s + x.length, 0) / rateNow;
 /* To, co już padło i nie było wynikiem, dla następnej wypowiedzi jest tylko cudzą rozmową. */
 const strangers = heard => heard.length && heard.slice(-6).map(x => Object.assign({}, x, { w: '[obce]', sure: 1, said: L.own(x) ? x.w : '' }));
-/* Gdy w wyniku niepewne jest jedno słowo, przesłuchuje wszystko jeszcze raz, znając tylko słowa gry, i sprawdza, co wtedy słychać w tym miejscu. */
+/* Wszystko jeszcze raz, tylko że teraz silnik zna same słowa gry. Po pacnięciu odwrotnie: znał tylko je, więc drugi raz słucha ten, który zna też obce słowa. */
+function rehear(how = 'pytanie') {
+  const e = earFor(how, rateNow), fed = e.fed;
+  job.gate = 1;
+  job.tape.forEach(x => feed(x, e));
+  return words(JSON.parse(e.rec.FinalResult()).result, fed);
+}
+/* Gdy w wyniku niepewne jest jedno słowo, sprawdza, co za drugim razem słychać w tym miejscu. */
 function relisten(scene) {
   const doubts = L.doubts(scene.heard);
   if (!doubts.length || job.tape.length > 100) return null;                            // długa rozmowa: szkoda telefonu
-  const e = earFor('pytanie', rateNow), fed = e.fed;
-  job.gate = 1;
-  job.tape.forEach(x => feed(x, e));
-  const heard = words(JSON.parse(e.rec.FinalResult()).result, fed), shared = (a, b) => (Math.min(a.to, b.to) - Math.max(a.from, b.from)) / (Math.max(a.to, b.to) - Math.min(a.from, b.from));
+  const heard = rehear(), shared = (a, b) => (Math.min(a.to, b.to) - Math.max(a.from, b.from)) / (Math.max(a.to, b.to) - Math.min(a.from, b.from));
   for (const x of doubts) {
     const same = heard.find(q => shared(q, x) > 0.5), r = same && L.guessed(scene, x, same.w, job.over, job.fix);
     if (r) return r;
   }
   return null;
 }
+/* „Nie trafiłem dabla”: gdy obok odpowiedzi padło coś obcego, liczy się dopiero to, co wychodzi w obu próbach. */
+const confirmed = (r, said) => ((r ? r.alien && (r.kind === 'yes' || r.kind === 'no') : said.includes('nie')) ? job.tape.length <= 100 ? L.agree(r, L.paced(rehear()), job.over) : null : r);
 /* Koniec wypowiedzi: silnik oddaje ostateczne słowa, już z czasem i pewnością, i zaczyna od nowa. */
 function finish() {
-  const heard = words(JSON.parse(job.ear.rec.FinalResult()).result), top = Math.max(...heard.filter(x => x.w[0] !== '[').map(L.voice)), { id, how, shown } = job;
-  const list = heard.filter(x => how === 'imiona' || L.voice(x) > top - L.RULE.DEEP).map(x => x.w);                      // ciche słowa z tła nie dorzucają punktów
+  const heard = words(JSON.parse(job.ear.rec.FinalResult()).result), { id, how, shown } = job, quiz = !!job.over && job.over.pts !== undefined;
+  const near = l => { const top = Math.max(...l.filter(x => x.w[0] !== '[').map(L.voice)); return l.filter(x => how === 'imiona' || L.voice(x) > top - L.RULE.DEEP); }, mine = near(heard), list = mine.map(x => x.w);         // ciche słowa z tła nie dorzucają punktów
   const scene = { heard, past: job.past, levels: between(job.from, clock), start: job.from, end: clock };
-  const r = how === 'sam' ? L.overhear(scene, job.over, job.fix) || relisten(scene) : read(list);
+  /* Po pacnięciu silnik zna same słowa gry. „Wszystko pudło” brzmi wtedy jak „szóstka pudło”, a „prawie dabel” jak „dabel”, choć jedną podwójną przed końcem to już koniec gry. */
+  const r = how === 'sam' ? L.overhear(scene, job.over, job.fix) || relisten(scene) : how === 'imiona' ? read(list) : quiz ? confirmed(read(L.paced(L.tight(mine, scene.levels, scene.start))), list) : read(L.paced((L.every(L.paced(mine)) || job.last && L.about(list)) && job.tape.length <= 100 ? near(rehear('sam')) : mine));
   job.past = r ? [] : strangers(heard) || job.past;
   Object.assign(job, FRESH, { before: job.before.slice(job.before.length - Math.min(PRE, Math.round(job.quiet * 10))) });
-  const said = known(list), like = !r && how === 'sam' && said.length >= list.length / 2 && (L.alone(said.filter(w => w !== 'nie'), job.over) || L.alone(said, job.over)), mending = !!job.fix && scene.start <= job.fix.until;
+  const said = known(list), like = !r && how === 'sam' && said.length >= list.length / 2 && (L.like(said.filter(w => w !== 'nie'), job.over) || L.like(said, job.over) || L.like(L.loose(said), job.over) || quiz && L.like(said, false)), mending = !!job.fix && scene.start <= job.fix.until;
   /* Poprawka nie wyszła, a ekran prosi o powtórkę, więc jest na nią czas. Bez pytania tylko raz, żeby „nie” z rozmowy nie poprawiało wyniku w nieskończoność. */
-  const dalej = !r && mending && (how === 'pytanie' ? said.length > 0 : !!like && !job.fix.again);
+  const lost = !r && mending && !!job.fix.single && L.about(said, 2);                    // po furze bez double: „przecież był dabel!”
+  const dalej = !r && mending && (how === 'pytanie' ? said.length > 0 : (!!like || lost) && !job.fix.again);
   if (dalej) Object.assign(job.fix, { again: true, until: clock + L.RULE.MEND });
   if (r) post('wynik', { id, r, tekst: said.join(' ') });
-  else if (like) post('może', { id, nie: said.includes('nie'), popraw: mending, dalej, pts: like.pts });      // coś jak wynik, ale w gwarze
+  else if (like || lost || quiz && L.about(said)) post('może', { id, nie: said.includes('nie'), popraw: mending, dalej, dabel: lost, pts: like ? like.pts : null });      // coś jak wynik, ale w gwarze albo wtedy, gdy telefon czeka na odpowiedź
+  else if (quiz && how === 'sam' && said.length === list.length && L.understand(said, job.over, true)) post('może', { id, luzem: true });      // samo „jest!” albo „nie”
+  else if (how === 'sam' && !job.over && said.length >= list.length / 2 && L.naught(said)) post('może', { id, zero: said.length === list.length ? 2 : 1 });
   else if (shown || how !== 'sam' && said.length) post('nic', { id, dalej });
 }
 
@@ -220,7 +233,7 @@ function sound({ x, rate, kiedy }) {
     x = y;
     rate = 16000;
   }
-  if (rate !== rateNow) { rateNow = rate; if (job) listen({ id: job.id, jak: job.how, koniec: job.over, popraw: job.fix && { pts: job.fix.pts, zaraz: job.fix.early, dawno: job.fix.late, przez: job.fix.until - clock } }); }
+  if (rate !== rateNow) { rateNow = rate; if (job) listen(Object.assign({}, order, { popraw: job.fix && { pts: job.fix.pts, zaraz: job.fix.early, dawno: job.fix.late, koniec: job.fix.exact, bezdabla: job.fix.single, rzutki: job.fix.darts, cel: job.fix.goal, przez: job.fix.until - clock } })); }
   hear(x);
 }
 

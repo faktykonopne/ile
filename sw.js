@@ -1,6 +1,6 @@
 /* Apka otwiera się od razu z pamięci telefonu, także bez zasięgu. Nowa wersja dociąga się w tle i wchodzi przy następnym otwarciu. */
-const CACHE = 'ile-2';
-const FILES = ['./', 'logika.js', 'apka.js', 'ucho.js', 'mikrofon.js', 'silnik/vosk.js', 'manifest.webmanifest', 'ikona-192.png', 'ikona-512.png'];
+const CACHE = 'ile-3';
+const FILES = ['./', 'logika.js', 'gry.js', 'kroj.js', 'apka.js', 'ucho.js', 'mikrofon.js', 'silnik/vosk.js', 'manifest.webmanifest', 'ikona-192.png', 'ikona-512.png'];
 
 /* Wszystkie pliki naraz i prosto z serwera: pół starej apki i pół nowej to zepsuta apka.
    Nagłówek „no-cache” jest po to, żeby przeglądarka nie trzymała skryptów na boku i zawsze pytała tutaj. */
@@ -12,7 +12,18 @@ async function refresh() {
   await Promise.all(ready.map((r, i) => cache.put(FILES[i], r)));
 }
 
-self.addEventListener('install', e => e.waitUntil(refresh().then(() => self.skipWaiting())));
+/* Krój, którym pisane są imiona, przychodzi z innej strony. Bierzemy go od razu do pamięci, a gdy się nie uda, imiona ma zwykły krój telefonu. */
+const FONT = 'https://fonts.googleapis.com/css2?family=Sedgwick+Ave+Display&display=swap';
+async function font() {
+  const cache = await caches.open(CACHE);
+  if (await cache.match(FONT)) return;
+  const css = await (await fetch(FONT)).text(), files = [...css.matchAll(/url\((https:[^)]+)\)/g)].map(m => m[1]);
+  await Promise.all(files.map(async f => { const r = await fetch(f); if (r.ok) await cache.put(f, r); }));
+  if (files.length) await cache.put(FONT, new Response(css, { headers: { 'content-type': 'text/css' } }));
+}
+const tagged = () => Promise.race([font().catch(() => {}), new Promise(r => setTimeout(r, 6000))]);
+
+self.addEventListener('install', e => e.waitUntil(Promise.all([refresh(), tagged()]).then(() => self.skipWaiting())));
 
 /* Silnik mowy trzyma ucho.js we własnej szufladzie „ile-silnik-…”: jest duży i się nie zmienia, więc nie dociąga się co otwarcie. */
 self.addEventListener('activate', e => e.waitUntil(caches.keys()
@@ -20,7 +31,7 @@ self.addEventListener('activate', e => e.waitUntil(caches.keys()
   .then(() => self.clients.claim())));
 
 /* Strona odzywa się, gdy już w całości działa, więc odświeżenie nie podmieni jej skryptów w trakcie otwierania. */
-self.addEventListener('message', e => e.waitUntil(refresh().catch(() => {})));
+self.addEventListener('message', e => e.waitUntil(Promise.all([refresh().catch(() => {}), tagged()])));
 
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET' || !/^https?:/.test(e.request.url)) return;
